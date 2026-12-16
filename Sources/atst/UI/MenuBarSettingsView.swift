@@ -59,7 +59,7 @@ struct MenuBarSettingsView: View {
         .onChange(of: settingsStore.requestedPage, initial: true) { _, destination in
             guard let destination else { return }
             if destination == .glossary { glossaryID = UUID() }
-            routeStack = [destination]
+            routeStack = destination == .general ? [] : [destination]
             settingsStore.requestedPage = nil
         }
         .onReceive(settingsStore.didClosePanel) { flushPendingSave() }
@@ -81,7 +81,7 @@ struct MenuBarSettingsView: View {
     @ViewBuilder
     private var page: some View {
         switch currentRoute {
-        case .none:
+        case .none, .general:
             SettingsGeneralPage(
                 draft: $draft,
                 settingsStore: settingsStore,
@@ -235,7 +235,7 @@ struct MenuBarSettingsView: View {
 
     private var headerTitle: String {
         switch currentRoute {
-        case .none: return Branding.appName
+        case .none, .general: return Branding.appName
         case .ai: return L.pick("AI Translation", "AI 翻译")
         case .online: return L.pick("Online Translation", "在线翻译")
         case .glossary: return L.pick("Glossary", "术语表")
@@ -273,6 +273,9 @@ struct MenuBarSettingsView: View {
 
     private var saveStatus: String {
         if saveDebounceTask != nil { return L.pick("Saving…", "正在保存…") }
+        if currentRoute == .glossary {
+            return L.pick("Add or update to save a term", "点击「添加」或「更新译法」保存")
+        }
         if !settingsStore.overrides.isEmpty {
             return L.pick("Launch overrides are temporary", "启动时指定的选项仅本次生效")
         }

@@ -22,7 +22,6 @@ enum AppError: LocalizedError {
     case screenRecordingPermissionRequired
     case screenshotCancelled
     case screenshotFailed(String)
-    case aiDisabledForVision
 
     var errorDescription: String? {
         switch self {
@@ -72,8 +71,6 @@ enum AppError: LocalizedError {
             return L.pick("Screenshot cancelled", "已取消截图")
         case .screenshotFailed:
             return L.pick("Screenshot failed", "截图失败")
-        case .aiDisabledForVision:
-            return L.pick("Screenshot translation needs a text or image translator", "请先选择截图翻译方式")
         }
     }
 
@@ -126,11 +123,6 @@ enum AppError: LocalizedError {
             return nil
         case .screenshotFailed(let detail):
             return detail
-        case .aiDisabledForVision:
-            return L.pick(
-                "Enable on-device text recognition or configure an AI model that accepts images.",
-                "请打开本机识字，或启用 AI 并配置支持图片的截图模型。"
-            )
         }
     }
 }

@@ -121,7 +121,7 @@ struct LaunchOverrides {
 }
 
 enum SettingsRoute: Hashable {
-    case ai, online, glossary, translationPrompts
+    case general, ai, online, glossary, translationPrompts
 }
 
 @MainActor

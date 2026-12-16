@@ -6,7 +6,8 @@ import SwiftUI
 @MainActor
 final class FloatingPanelController {
     private let viewModel: TranslatorViewModel
-    private let onRefresh: (String) -> Void
+    private let onRetake: () -> Void
+    private let onDismiss: () -> Void
     private let onOpenSettings: () -> Void
     private let onSubmitInput: (String) -> Void
 
@@ -17,7 +18,6 @@ final class FloatingPanelController {
 
     private lazy var hostingController: NSHostingController<TranslationResultView> = makeHostingController()
     private lazy var panel: TooltipPanel = makePanel()
-    private var pinObserver: AnyCancellable?
     private var configObserver: AnyCancellable?
     private var stateObserver: AnyCancellable?
     private var spaceChangeObserver: NSObjectProtocol?
@@ -26,18 +26,18 @@ final class FloatingPanelController {
     private var panelMoveObserver: NSObjectProtocol?
     private var lastAppliedContentSize: NSSize?
 
-    /// Independent panels created when the user pins a translation. Each is
-    /// frozen at the time of pinning and lives until its own × is clicked.
     private var noteControllers: [PinnedNoteController] = []
 
     init(
         viewModel: TranslatorViewModel,
-        onRefresh: @escaping (String) -> Void = { _ in },
         onOpenSettings: @escaping () -> Void = {},
-        onSubmitInput: @escaping (String) -> Void = { _ in }
+        onSubmitInput: @escaping (String) -> Void = { _ in },
+        onRetake: @escaping () -> Void = {},
+        onDismiss: @escaping () -> Void = {}
     ) {
         self.viewModel = viewModel
-        self.onRefresh = onRefresh
+        self.onRetake = onRetake
+        self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
         self.onSubmitInput = onSubmitInput
         spaceChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -66,8 +66,13 @@ final class FloatingPanelController {
         // moment the state moves on so the result renders as a normal tooltip.
         stateObserver = viewModel.$state
             .sink { [weak self] state in
-                if case .input = state { return }
-                self?.relinquishKeyStatus()
+                guard let self else { return }
+                if case .input = state {
+                    self.panel.allowsKeyStatus = true
+                    if self.panel.isVisible { self.panel.makeKeyAndOrderFront(nil) }
+                } else {
+                    self.relinquishKeyStatus()
+                }
             }
     }
 
@@ -92,7 +97,7 @@ final class FloatingPanelController {
 
         if activate {
             panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
         } else {
             panel.orderFrontRegardless()
         }
@@ -107,16 +112,15 @@ final class FloatingPanelController {
 
         startDismissalMonitors()
         startPanelMoveObserver()
-        observePinState()
     }
 
     func close() {
-        pinObserver = nil
         stopDismissalMonitors()
         stopPanelMoveObserver()
-        viewModel.pinned = false
         panel.allowsKeyStatus = false
         panel.orderOut(nil)
+        viewModel.cancelTranslation()
+        onDismiss()
     }
 
     /// Esc handler fed by the global hotkey tap. After ⌥D the panel is
@@ -132,8 +136,8 @@ final class FloatingPanelController {
     /// keystrokes, but the app is not activated — a nonactivating panel
     /// receives keys while the user's app stays frontmost, and skipping
     /// activation avoids the focus-switch flash.
-    func showInput(anchor: FloatingPanelAnchor) {
-        viewModel.showInput()
+    func showInput(anchor: FloatingPanelAnchor, text: String = "") {
+        viewModel.showInput(text: text)
         panel.allowsKeyStatus = true
         show(anchor: anchor, activate: false)
         panel.makeKeyAndOrderFront(nil)
@@ -153,38 +157,10 @@ final class FloatingPanelController {
 
     // MARK: - Pin handling
 
-    private func observePinState() {
-        guard pinObserver == nil else { return }
-        pinObserver = viewModel.$pinned
-            .receive(on: DispatchQueue.main)
-            .dropFirst()
-            .sink { [weak self] pinned in
-                guard let self else { return }
-                if pinned {
-                    self.detachAsNote()
-                }
-            }
-    }
-
-    /// Snapshot the currently visible translation, spawn an independent
-    /// pinned-note panel at the same screen position, then close the active
-    /// tooltip so the next translation starts in a fresh one.
     private func detachAsNote() {
-        guard panel.isVisible else {
-            viewModel.pinned = false
-            return
-        }
-
-        guard let snapshot = makePinnedSnapshot() else {
-            viewModel.pinned = false
-            return
-        }
-
+        guard panel.isVisible, let run = viewModel.takePinnedRun() else { return }
         let originTopLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
-        let note = PinnedNoteController(
-            snapshot: snapshot,
-            followsAcrossSpaces: viewModel.configuration.pinnedNoteFollowsAcrossSpaces
-        )
+        let note = PinnedNoteController(run: run, configuration: viewModel.configuration)
         note.onUserClose = { [weak self, weak note] in
             guard let self, let note else { return }
             self.noteControllers.removeAll { $0 === note }
@@ -195,58 +171,6 @@ final class FloatingPanelController {
         close()
     }
 
-    /// Capture the current dual-segment state into a `PinnedNoteSnapshot`.
-    /// Returns nil when there's nothing meaningful to pin (still loading /
-    /// no content / screenshot mode without items).
-    private func makePinnedSnapshot() -> PinnedNoteSnapshot? {
-        switch viewModel.state {
-        case .text(let segments):
-            guard segments.hasAnyContent else { return nil }
-            // Pinned notes mirror the live tooltip's auto-expand rule for
-            // untranslatable inputs: the <atst-desc> block becomes the
-            // useful payload, so we should pop it open even if the user's
-            // general "expand by default" preference is off.
-            let aiOutput = segments.ai?.state.output
-            let autoExpand = (aiOutput?.untranslatable ?? false)
-                && viewModel.configuration.smartExplanationEnabled
-                && (aiOutput?.hasDescription ?? false)
-            let initiallyExpanded = autoExpand
-                ? true
-                : viewModel.configuration.smartExplanationExpandedByDefault
-            return PinnedNoteSnapshot(
-                sourceText: segments.source,
-                apiSegments: segments.api,
-                aiSegment: segments.ai,
-                phoneticEnabled: viewModel.configuration.phoneticEnabled,
-                smartExplanationEnabled: viewModel.configuration.smartExplanationEnabled,
-                initiallyExpanded: initiallyExpanded
-            )
-        case .screenshotSuccess(let output, let source, let model),
-             .screenshotStreaming(_, let output, let model, let source):
-            guard !output.items.isEmpty else { return nil }
-            // Screenshot pins reuse the dual-section data shape but with
-            // only an AI segment (no API providers ever run on screenshots).
-            let ai = ProviderSegment(
-                id: .ai,
-                displayName: model,
-                modelHint: model,
-                state: .success(output: output, latencyMs: nil, fromCache: false, cacheInfo: nil)
-            )
-            return PinnedNoteSnapshot(
-                sourceText: source,
-                apiSegments: [],
-                aiSegment: ai,
-                phoneticEnabled: viewModel.configuration.phoneticEnabled,
-                smartExplanationEnabled: viewModel.configuration.smartExplanationEnabled,
-                initiallyExpanded: viewModel.configuration.smartExplanationExpandedByDefault
-            )
-        case .idle, .input, .screenshotLoading, .failure:
-            return nil
-        }
-    }
-
-    // MARK: - Dismissal monitors
-
     private func startDismissalMonitors() {
         stopDismissalMonitors()
         outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -254,7 +178,7 @@ final class FloatingPanelController {
         }
         outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return event }
-            if event.window === self.panel { return event }
+            guard let window = event.window, window !== self.panel, window.parent !== self.panel else { return event }
             if self.noteControllers.contains(where: { $0.owns(event.window) }) { return event }
             self.close()
             return event
@@ -331,9 +255,8 @@ final class FloatingPanelController {
             onContentSizeChange: { [weak self] size in
                 self?.handleContentSizeChange(size)
             },
-            onRefresh: { [weak self] sourceText in
-                self?.onRefresh(sourceText)
-            },
+            onPin: { [weak self] in self?.detachAsNote() },
+            onRetake: { [weak self] in self?.onRetake() },
             onOpenSettings: { [weak self] in
                 self?.close()
                 self?.onOpenSettings()
@@ -520,13 +443,18 @@ private final class PinnedNoteController {
 
     var onUserClose: (() -> Void)?
 
-    init(snapshot: PinnedNoteSnapshot, followsAcrossSpaces: Bool) {
+    private let layout = TooltipLayout()
+    private var moveObserver: NSObjectProtocol?
+
+    init(run: TranslationRun, configuration: AppConfiguration) {
         var dismissAction: () -> Void = {}
-        let view = PinnedNoteView(snapshot: snapshot) {
-            dismissAction()
-        }
+        var sizeAction: (CGSize) -> Void = { _ in }
+        let view = PinnedNoteView(
+            run: run, layout: layout, configuration: configuration,
+            onClose: { dismissAction() }, onSize: { sizeAction($0) }
+        )
         let host = NSHostingController(rootView: view)
-        host.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
+        host.sizingOptions = []
         host.view.wantsLayer = true
         host.view.layer?.backgroundColor = NSColor.clear.cgColor
         self.hostingController = host
@@ -544,7 +472,7 @@ private final class PinnedNoteController {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.level = .floating
-        panel.collectionBehavior = Self.collectionBehavior(followsAcrossSpaces: followsAcrossSpaces)
+        panel.collectionBehavior = Self.collectionBehavior(followsAcrossSpaces: configuration.pinnedNoteFollowsAcrossSpaces)
         panel.contentViewController = host
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
@@ -552,12 +480,31 @@ private final class PinnedNoteController {
         panel.isMovable = true
         panel.isMovableByWindowBackground = true
         self.panel = panel
-
+        moveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: panel, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.updateHeight() }
+        }
+        sizeAction = { [weak panel] size in
+            guard size.width > 1, size.height > 1 else { return }
+            panel?.setContentSize(size)
+        }
         dismissAction = { [weak self] in
             guard let self else { return }
+            run.cancel()
             self.panel.orderOut(nil)
             self.onUserClose?()
         }
+    }
+
+    deinit {
+        if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+    }
+
+    private func updateHeight() {
+        let bottom = panel.screen?.visibleFrame.minY ?? 0
+        let height = max(125, panel.frame.maxY - bottom - 8)
+        if layout.maxContentHeight != height { layout.maxContentHeight = height }
     }
 
     func owns(_ window: NSWindow?) -> Bool { window === panel }
@@ -568,6 +515,7 @@ private final class PinnedNoteController {
         let size = (fitting.width > 1 && fitting.height > 1) ? fitting : panel.frame.size
         let frame = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
         panel.setFrame(frame, display: true)
+        updateHeight()
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
