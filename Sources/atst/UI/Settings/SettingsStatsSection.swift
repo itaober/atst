@@ -10,27 +10,41 @@ struct SettingsStatsSection: View {
     /// `chartXSelection`. nil = no hover, hides the inline annotation.
     @State private var sparklineSelectedDate: Date?
 
-    var body: some View { statsSection }
+    @State private var confirmingCacheClear = false
+    @State private var confirmingStatsClear = false
 
-    private var statsSection: some View {
-        SettingsSection(title: L.pick("Stats", "统计")) {
+    var body: some View {
+        SettingsSection(title: L.pick("Storage & activity", "本地数据")) {
             HStack(spacing: 12) {
                 statBlock(label: L.pick("AI", "AI"), value: "\(cache.aiCount)")
                 Divider().frame(height: 28)
-                statBlock(label: L.pick("API", "API"), value: "\(cache.apiCount)")
+                statBlock(label: L.pick("Online", "在线"), value: "\(cache.apiCount)")
                 Divider().frame(height: 28)
                 cacheSizeStatBlock
                 Spacer(minLength: 6)
+                Button(L.pick("Clear cache", "清缓存")) { confirmingCacheClear = true }
+                    .disabled(cache.aiCount == 0 && cache.apiCount == 0)
+                    .alert(L.pick("Remove cached translations?", "清除已缓存的译文？"), isPresented: $confirmingCacheClear) {
+                        Button(L.pick("Clear cache", "清缓存"), role: .destructive) { cache.clear() }
+                        Button(L.pick("Cancel", "取消"), role: .cancel) {}
+                    }
+            }
+            .controlSize(.small)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            Divider().padding(.horizontal, 10)
+            HStack(spacing: 12) {
+                Text(L.pick("Last 14 days", "近 14 天"))
+                    .font(.system(size: 11))
                 statsSparkline
                 Spacer(minLength: 6)
-                Button(L.pick("Clear", "清空")) {
-                    cache.clear()
-                    stats.clear()
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(cache.aiCount == 0 && cache.apiCount == 0)
+                Button(L.pick("Clear activity", "清统计")) { confirmingStatsClear = true }
+                    .alert(L.pick("Clear all translation counts?", "清除全部翻译统计？"), isPresented: $confirmingStatsClear) {
+                        Button(L.pick("Clear activity", "清统计"), role: .destructive) { stats.clear() }
+                        Button(L.pick("Cancel", "取消"), role: .cancel) {}
+                    }
             }
+            .controlSize(.small)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
@@ -120,7 +134,7 @@ struct SettingsStatsSection: View {
                 Divider().frame(height: 32)
                 hoverStat(
                     color: .orange,
-                    label: L.pick("New", "新词"),
+                    label: L.pick("Cache misses", "未命中缓存"),
                     value: entry.new
                 )
             }
