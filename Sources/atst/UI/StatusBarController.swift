@@ -6,6 +6,7 @@ final class StatusBarController: NSObject {
     private let statusItem: NSStatusItem
     private let settingsStore: SettingsStore
     private let updateChecker: UpdateChecker
+    private let onInput: (String) -> Void
     private let onQuit: () -> Void
 
     private var panel: NSPanel?
@@ -15,12 +16,14 @@ final class StatusBarController: NSObject {
     init(
         settingsStore: SettingsStore,
         updateChecker: UpdateChecker,
+        onInput: @escaping (String) -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.settingsStore = settingsStore
         self.updateChecker = updateChecker
+        self.onInput = onInput
         self.onQuit = onQuit
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
         if let button = statusItem.button {
@@ -75,14 +78,18 @@ final class StatusBarController: NSObject {
         origin.y = max(visible.minY + 8, origin.y)
 
         panel.setFrameOrigin(origin)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
+        settingsStore.didOpenPanel.send()
         startOutsideClickMonitoring()
     }
 
-    private func close() {
+    func close() {
+        guard let panel, panel.isVisible, panel.attachedSheet == nil else { return }
         stopOutsideClickMonitoring()
-        panel?.orderOut(nil)
+        settingsStore.didClosePanel.send()
+        settingsStore.recordingShortcut = false
+        panel.orderOut(nil)
     }
 
     private func startOutsideClickMonitoring() {
@@ -92,9 +99,9 @@ final class StatusBarController: NSObject {
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return event }
-            if event.window !== self.panel {
-                self.close()
-            }
+            guard let panel = self.panel, let window = event.window, window !== self.statusItem.button?.window,
+                  window !== panel, window.sheetParent !== panel, window.parent !== panel else { return event }
+            self.close()
             return event
         }
     }
@@ -114,6 +121,10 @@ final class StatusBarController: NSObject {
         let content = MenuBarSettingsView(
             settingsStore: settingsStore,
             updateChecker: updateChecker,
+            onInput: { [weak self] text in
+                self?.close()
+                self?.onInput(text)
+            },
             onQuit: onQuit
         )
         let host = NSHostingController(rootView: content)
@@ -122,7 +133,7 @@ final class StatusBarController: NSObject {
         host.view.layer?.backgroundColor = NSColor.clear.cgColor
 
         let panel = SettingsPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 580),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false

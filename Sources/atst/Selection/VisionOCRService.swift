@@ -2,13 +2,6 @@ import Foundation
 import AppKit
 import Vision
 
-/// On-device text recognition for screenshot translation.
-///
-/// Wraps `VNRecognizeTextRequest` with an async/throws API. Runs on the
-/// Neural Engine on Apple Silicon, ~100-300ms for typical screen regions,
-/// fully offline, no token cost. Result quality is excellent on printed
-/// text (web / IDE / PDF screenshots), middling on handwriting / stylized
-/// fonts — see the comment on `recognize(...)` for fallback strategy.
 enum VisionOCRService {
     /// Default recognition languages (BCP-47), tuned for the typical atst
     /// user: simplified Chinese, English, Japanese. Users can extend the
@@ -43,37 +36,35 @@ enum VisionOCRService {
         var displayName: String { L.pick(english, chinese) }
     }
 
-    /// Run OCR on a PNG/JPEG image. Returns the recognised text, with each
-    /// detected line joined by `\n`. Returns an empty string if Vision
-    /// found nothing — caller decides whether to fall back to AI vision.
-    ///
-    /// - Parameters:
-    ///   - imageData: raw PNG or JPEG bytes (whatever the screenshot file
-    ///     contains). Vision auto-detects format.
-    ///   - languages: BCP-47 codes; falls back to `defaultLanguages` if
-    ///     empty.
-    static func recognize(
-        imageData: Data,
-        languages: [String]
-    ) async throws -> String {
+    struct Recognition: Equatable {
+        let text: String
+        let lines: String
+
+        var hasText: Bool {
+            text.rangeOfCharacter(from: .alphanumerics) != nil
+        }
+    }
+
+    struct Line {
+        let text: String
+        let box: CGRect
+    }
+
+    static func recognize(imageData: Data, languages: [String]) async throws -> Recognition {
+        try Task.checkCancellation()
         let activeLanguages = languages.isEmpty ? defaultLanguages : languages
-        let started = Date()
-        return try await withCheckedThrowingContinuation { continuation in
-            // Hop off the calling actor — Vision blocks the calling thread
-            // during inference. The Neural Engine runs in a separate
-            // process, but we still don't want to block the main actor
-            // while we wait for the request to issue.
-            Task.detached(priority: .userInitiated) {
-                do {
-                    let text = try Self.runRequest(imageData: imageData, languages: activeLanguages)
-                    let ms = Int(Date().timeIntervalSince(started) * 1000)
-                    AppLogger.log("vision ocr ok latencyMs=\(ms) chars=\(text.count) langs=\(activeLanguages.joined(separator: ","))")
-                    continuation.resume(returning: text)
-                } catch {
-                    AppLogger.log("vision ocr failed: \(error.localizedDescription)")
-                    continuation.resume(throwing: error)
-                }
-            }
+        let request = VNRecognizeTextRequest()
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try runRequest(request, imageData: imageData, languages: activeLanguages)
+        }
+        return try await withTaskCancellationHandler {
+            let result = try await worker.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            worker.cancel()
+            request.cancel()
         }
     }
 
@@ -83,41 +74,33 @@ enum VisionOCRService {
     static func prewarm() {
         Task.detached(priority: .utility) {
             guard let data = makeBlankImageData() else { return }
-            _ = try? Self.runRequest(imageData: data, languages: defaultLanguages)
+            _ = try? Self.runRequest(VNRecognizeTextRequest(), imageData: data, languages: defaultLanguages)
             AppLogger.log("vision ocr prewarmed")
         }
     }
 
     // MARK: - Internals
 
-    private static func runRequest(imageData: Data, languages: [String]) throws -> String {
-        let request = VNRecognizeTextRequest()
+    private static func runRequest(_ request: VNRecognizeTextRequest, imageData: Data, languages: [String]) throws -> Recognition {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = languages
 
         let handler = VNImageRequestHandler(data: imageData, options: [:])
         try handler.perform([request])
-        let observations = (request.results ?? [])
-        return paragraphs(from: observations).trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = (request.results ?? []).compactMap { observation -> Line? in
+            guard let text = observation.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return nil }
+            return Line(text: text, box: observation.boundingBox)
+        }
+        return assemble(lines)
     }
 
-    /// Vision emits one observation per visual line. Lines that are just
-    /// soft-wrapped inside a paragraph get merged so the translators see
-    /// whole sentences (Google / Microsoft translate line by line, and a
-    /// wrapped paragraph fed as fragments comes back as fragments). A
-    /// paragraph break — kept as a blank line — is inferred from a
-    /// vertical gap wider than the line height, a left-edge shift (list
-    /// items, headings, indent changes), or a bullet / numbering marker.
-    private static func paragraphs(from observations: [VNRecognizedTextObservation]) -> String {
-        struct Line { let text: String; let box: CGRect }
-        let lines: [Line] = observations
-            .compactMap { obs in
-                guard let text = obs.topCandidates(1).first?.string else { return nil }
-                return Line(text: text, box: obs.boundingBox)
-            }
-            .sorted { $0.box.maxY > $1.box.maxY }  // Vision boxes are bottom-left origin; top of screen first
-
+    static func assemble(_ observations: [Line]) -> Recognition {
+        let lines = observations.sorted { left, right in
+            if left.box.maxY == right.box.maxY { return left.box.minX < right.box.minX }
+            return left.box.maxY > right.box.maxY
+        }
         var result = ""
         var previous: Line?
         for line in lines {
@@ -132,11 +115,18 @@ enum VisionOCRService {
             let startsBlock = line.text.range(of: #"^\s*([•·\-\*–—]|\d+[.、)])\s"#, options: .regularExpression) != nil
             if gap > lineHeight * 0.8 || indentShift > 0.05 || startsBlock {
                 result += "\n\n" + line.text
+            } else if isShortLabel(prev.text) && (isShortLabel(line.text) || prev.box.width < line.box.width * 0.8) {
+                result += "\n" + line.text
             } else {
                 result += joiner(between: prev.text, and: line.text) + line.text
             }
         }
-        return result
+        return Recognition(text: result, lines: lines.map(\.text).joined(separator: "\n"))
+    }
+
+    private static func isShortLabel(_ text: String) -> Bool {
+        if text.unicodeScalars.contains(where: isCJK) { return text.count <= 8 }
+        return text.count <= 20 && text.split(whereSeparator: \.isWhitespace).count <= 3
     }
 
     /// CJK text has no inter-word spaces, so wrapped CJK lines join

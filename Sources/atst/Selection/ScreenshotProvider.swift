@@ -2,73 +2,75 @@ import AppKit
 import Foundation
 
 struct ScreenshotCapture {
-    var imageData: Data
-    /// Mouse location at the moment `screencapture -i` exited — typically
-    /// the bottom-right corner of the user's drag for a "natural"
-    /// left-to-right top-to-bottom selection.
-    var anchorPoint: NSPoint
-    /// Best-effort reverse-engineered rect of the captured region in
-    /// global screen coordinates (top-left origin in our usage). May be
-    /// nil if we couldn't decode the image dimensions. When non-nil, the
-    /// tooltip can use it to position itself adjacent to the source
-    /// instead of just floating off the mouse position.
-    var recognisedRect: NSRect?
-    /// Path the capture was saved to (for diagnostics). Always
-    /// `/tmp/atst-last-screenshot.png` so the user can inspect what was
-    /// actually sent to the model.
-    var savedPath: String
+    let imageData: Data
+    let anchorPoint: NSPoint
+    let recognisedRect: NSRect?
 }
 
 @MainActor
 final class ScreenshotProvider {
-    /// Stable diagnostic path — overwritten on every capture so the user can
-    /// always `open /tmp/atst-last-screenshot.png` to verify what the model
-    /// just received.
-    static let lastScreenshotPath = "/tmp/atst-last-screenshot.png"
-
     func captureInteractiveScreenshot() async throws -> ScreenshotCapture {
-        let fileURL = URL(fileURLWithPath: Self.lastScreenshotPath)
-        try? FileManager.default.removeItem(at: fileURL)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        // -i: interactive  -r: don't add window shadow  -x: silent  -t png
-        process.arguments = ["-i", "-r", "-x", "-t", "png", fileURL.path]
-
-        try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { process in
-                if process.terminationStatus == 0 {
-                    continuation.resume()
-                } else {
-                    continuation.resume(throwing: AppError.screenshotCancelled)
+        let data = try await Self.withTemporaryImage { destination in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = ["-i", "-x", "-o", "-t", "png", destination.path]
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    process.terminationHandler = { process in
+                        if process.terminationStatus == 0 {
+                            continuation.resume()
+                        } else {
+                            continuation.resume(throwing: AppError.screenshotCancelled)
+                        }
+                    }
+                    do {
+                        try process.run()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor in
+                    if process.isRunning { process.terminate() }
                 }
             }
-
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(throwing: AppError.screenshotFailed(error.localizedDescription))
-            }
         }
-
-        guard
-            FileManager.default.fileExists(atPath: fileURL.path),
-            let data = try? Data(contentsOf: fileURL),
-            !data.isEmpty
-        else {
-            throw AppError.screenshotCancelled
-        }
-
         let mouse = NSEvent.mouseLocation
-        let rect = Self.recogniseRect(imageData: data, mouseAtRelease: mouse)
-        AppLogger.log("screenshot captured bytes=\(data.count) path=\(fileURL.path) rect=\(rect.map { "\($0)" } ?? "nil")")
-
         return ScreenshotCapture(
             imageData: data,
             anchorPoint: mouse,
-            recognisedRect: rect,
-            savedPath: fileURL.path
+            recognisedRect: Self.recogniseRect(imageData: data, mouseAtRelease: mouse)
         )
+    }
+
+    static func withTemporaryImage(_ capture: (URL) async throws -> Void) async throws -> Data {
+        do {
+            try Task.checkCancellation()
+            let files = FileManager.default
+            let directory = files.temporaryDirectory.appendingPathComponent("atst-\(UUID().uuidString)", isDirectory: true)
+            try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer {
+                do { try files.removeItem(at: directory) }
+                catch { AppLogger.log("Temporary screenshot cleanup failed") }
+            }
+            let image = directory.appendingPathComponent("capture.png")
+            try await capture(image)
+            try Task.checkCancellation()
+            guard files.fileExists(atPath: image.path) else { throw AppError.screenshotCancelled }
+            let info = try image.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize,
+                  size > 0, size <= 100 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+            let data = try Data(contentsOf: image)
+            guard NSImage(data: data)?.isValid == true else { throw CocoaError(.fileReadCorruptFile) }
+            return data
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AppError {
+            throw error
+        } catch {
+            throw AppError.screenshotFailed(L.pick("Select a smaller area and try again.", "请缩小截图区域后重试。"))
+        }
     }
 
     /// Reverse-engineer the screenshot region from the saved PNG's

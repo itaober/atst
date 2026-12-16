@@ -5,7 +5,6 @@ import CoreGraphics
 
 final class GlobalHotKeyMonitor {
     struct Binding {
-        let id: String
         let keyCode: UInt32
         let modifiers: UInt32
         let action: () -> Void
@@ -19,16 +18,11 @@ final class GlobalHotKeyMonitor {
     /// the user's app keeps focus — so this tap is the only place that
     /// sees the keystroke.
     var onEscape: (() -> Bool)?
-    /// Called when the user presses the modifier(s) of a bound hotkey (⌥
-    /// for the defaults) — the moment before a translation. Used to warm
-    /// provider connections just in time instead of on a timer.
-    var onModifierDown: (() -> Void)?
+    var isRecordingShortcut: () -> Bool = { false }
     private var isStarted = false
-    private var hasLoggedFirstKeyDown = false
 
     func update(bindings: [Binding]) {
         self.bindings = bindings
-        AppLogger.log("CGEventTap bindings updated count=\(bindings.count) \(bindings.map { "\($0.id):kc=\($0.keyCode),mod=\($0.modifiers)" }.joined(separator: " | "))")
     }
 
     @discardableResult
@@ -39,11 +33,10 @@ final class GlobalHotKeyMonitor {
         stop()
 
         guard PermissionChecker.isAccessibilityTrusted else {
-            AppLogger.log("CGEventTap not started: accessibility permission missing")
             return false
         }
 
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+        let mask = 1 << CGEventType.keyDown.rawValue
         let selfPointer = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
 
         guard let tap = CGEvent.tapCreate(
@@ -54,7 +47,6 @@ final class GlobalHotKeyMonitor {
             callback: globalHotKeyTapCallback,
             userInfo: selfPointer
         ) else {
-            AppLogger.log("CGEventTap creation failed (likely missing accessibility permission)")
             return false
         }
 
@@ -65,16 +57,6 @@ final class GlobalHotKeyMonitor {
         self.eventTap = tap
         self.runLoopSource = source
         self.isStarted = true
-        let enabled = CGEvent.tapIsEnabled(tap: tap)
-        // SecureEventInput captures the whole system's keyboard at a layer
-        // below CGEventTap: when ANY app turns it on (Terminal "Secure
-        // Keyboard Entry", iTerm2, 1Password autofill, password fields…)
-        // every session-level event tap stops receiving keyDown events
-        // globally, while flagsChanged still come through. This is the
-        // single most common cause of "atst hotkey silently broken" on
-        // a machine where Accessibility is granted and the tap is up.
-        let secure = IsSecureEventInputEnabled()
-        AppLogger.log("CGEventTap started enabled=\(enabled) ax=\(PermissionChecker.isAccessibilityTrusted) secureInput=\(secure)")
         return true
     }
 
@@ -109,39 +91,31 @@ final class GlobalHotKeyMonitor {
             return Unmanaged.passUnretained(event)
         }
 
-        if type == .flagsChanged {
-            let held = GlobalHotKeyMonitor.carbonModifiers(from: event.flags)
-            if held != 0, bindings.contains(where: { $0.modifiers & held == $0.modifiers }) {
-                onModifierDown?()
-            }
+        guard type == .keyDown,
+              event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else {
             return Unmanaged.passUnretained(event)
         }
 
-        guard type == .keyDown else {
-            return Unmanaged.passUnretained(event)
+        let handled = handleKeyDown(
+            keyCode: UInt32(event.getIntegerValueField(.keyboardEventKeycode)),
+            modifiers: Self.carbonModifiers(from: event.flags),
+            isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        )
+        return handled ? nil : Unmanaged.passUnretained(event)
+    }
+
+    func handleKeyDown(keyCode: UInt32, modifiers: UInt32, isRepeat: Bool) -> Bool {
+        guard !isRecordingShortcut() else { return false }
+        if keyCode == UInt32(kVK_Escape), modifiers == 0 {
+            return onEscape?() ?? false
         }
-
-        let keyCode = UInt32(event.getIntegerValueField(.keyboardEventKeycode))
-        let modifiers = GlobalHotKeyMonitor.carbonModifiers(from: event.flags)
-
-        if !hasLoggedFirstKeyDown {
-            hasLoggedFirstKeyDown = true
-            AppLogger.log("CGEventTap first keyDown observed keyCode=\(keyCode) modifiers=\(modifiers)")
+        guard let binding = bindings.first(where: { $0.keyCode == keyCode && $0.modifiers == modifiers }) else {
+            return false
         }
-
-        if keyCode == UInt32(kVK_Escape), modifiers == 0, let onEscape, onEscape() {
-            return nil
+        if !isRepeat {
+            DispatchQueue.main.async { binding.action() }
         }
-
-        for binding in bindings where binding.keyCode == keyCode && binding.modifiers == modifiers {
-            AppLogger.log("CGEventTap hotkey fired id=\(binding.id) keyCode=\(keyCode) modifiers=\(modifiers)")
-            DispatchQueue.main.async {
-                binding.action()
-            }
-            return nil
-        }
-
-        return Unmanaged.passUnretained(event)
+        return true
     }
 
     static func carbonModifiers(from flags: CGEventFlags) -> UInt32 {
