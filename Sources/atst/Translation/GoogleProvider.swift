@@ -17,29 +17,26 @@ struct GoogleProvider: OnlineTranslation {
         var endpoint = URLComponents()
         endpoint.scheme = "https"
         endpoint.host = "translate.googleapis.com"
-        endpoint.path = "/translate_a/single"
+        endpoint.path = "/translate_a/t"
         endpoint.queryItems = [
             .init(name: "client", value: "gtx"), .init(name: "sl", value: "auto"),
-            .init(name: "tl", value: code), .init(name: "dt", value: "t"), .init(name: "dj", value: "1")
+            .init(name: "tl", value: code)
         ]
         guard let url = endpoint.url else { throw invalidResponse }
         var form = URLComponents()
-        form.queryItems = [URLQueryItem(name: "q", value: lines.joined(separator: "\n"))]
-        let encoded = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        form.queryItems = lines.map { URLQueryItem(name: "q", value: $0) }
+        guard let body = form.percentEncodedQuery else { throw invalidResponse }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = encoded?.data(using: .utf8)
+        request.httpBody = Data(body.replacingOccurrences(of: "+", with: "%2B").utf8)
         return request
     }
 
     static func decode(_ data: Data) throws -> [String] {
-        struct Response: Decodable {
-            struct Sentence: Decodable { let trans: String }
-            let sentences: [Sentence]
+        try JSONDecoder().decode([[String]].self, from: data).map { row in
+            guard let translation = row.first else { throw AppError.emptyTranslation }
+            return translation
         }
-        let content = try JSONDecoder().decode(Response.self, from: data).sentences.map(\.trans).joined()
-        return content.trimmingCharacters(in: .newlines)
-            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
     }
 }

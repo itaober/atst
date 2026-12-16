@@ -7,7 +7,7 @@
 Translate selections, screenshots, or text you type in the macOS menu bar. No account needed.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
-[![Version](https://img.shields.io/badge/version-v0.6.0-blue)](https://github.com/itaober/atst/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.7.0-blue)](https://github.com/itaober/atst/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-orange)](./LICENSE)
 
 **[Download atst.dmg](https://github.com/itaober/atst/releases/latest/download/atst.dmg)** · [简体中文](./README.zh-CN.md) · [Updates](#updates) · [Usage](#usage) · [Privacy](#privacy)
@@ -36,11 +36,13 @@ If the file is in Downloads, run `shasum -a 256 ~/Downloads/atst.dmg` in Termina
 
 ## Updates
 
-Starting with **v0.6.0**, atst checks GitHub for updates on launch and when you open the menu. You don’t need a GitHub account or signing tools.
+Starting with **v0.7.0**, atst checks GitHub for updates on launch and every hour while it’s running. You don’t need a GitHub account or signing tools.
 
 | What you see | What to do |
 | --- | --- |
-| **Update** in the atst menu | Click once. The ring shows progress as atst downloads, verifies, installs, and restarts. Your settings and glossary stay intact. |
+| Version number in v0.7.0 or later | Open atst from the menu bar and click the version number. Choose **Check for Updates** or **View Release Notes** from the menu. |
+| **Update** in the atst menu | Click when you’re ready. Only then does atst download, verify, install, and restart. The ring shows progress. Your settings and glossary stay intact. |
+| No **Update** button in v0.6.0 | Quit and reopen atst to check now, or open its menu once four hours have passed since the last check. |
 | The button opens GitHub (v0.5.0 or earlier) | Quit atst and [install the newer release](#install) once. Select **Replace** in Finder, then reopen atst. Future updates run in the app. |
 
 A failed download or signature check leaves your current version in place. macOS may ask for permissions again.

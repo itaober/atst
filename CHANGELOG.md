@@ -6,6 +6,13 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
+## v0.7.0
+
+- atst checks for updates on launch and every hour while it’s running. Click **Update** when you’re ready to download, install, and restart.
+- Click the version number in the atst menu to check for updates or view release notes.
+- Google Translate now sends each line separately in a batch, so blank lines stay in place.
+- Microsoft Translator now uses a new endpoint that fixes the 404 error. Both services keep your existing settings.
+
 ## v0.6.0
 
 - This release adds in-app updates for future versions. Click **Update** in the menu bar to download, verify, install, and restart. A ring shows progress.

@@ -6,7 +6,9 @@ final class UpdateCheckerTests: XCTestCase {
     @MainActor
     func testDevelopmentBuildDoesNotOfferAnUpdate() {
         let checker = UpdateChecker()
-        checker.checkInBackground()
+        checker.startAutomaticChecks()
+        checker.checkManually()
+        XCTAssertEqual(checker.manualCheckState, .unavailable)
         checker.install()
         XCTAssertFalse(checker.hasUpdate)
         XCTAssertFalse(checker.isUpdating)
@@ -39,7 +41,7 @@ final class UpdateCheckerTests: XCTestCase {
         driver.install {}
         driver.install { XCTFail("Duplicate download") }
         XCTAssertTrue(driver.isUpdating)
-        XCTAssertFalse(driver.shouldProbe)
+        assertProbeIsBlocked(driver)
         driver.respondToOffer(version: "1.2", userInitiated: true) { XCTAssertEqual($0, .install) }
         driver.showReady { XCTAssertEqual($0, .install) }
         XCTAssertTrue(driver.isRelaunching)
@@ -61,7 +63,7 @@ final class UpdateCheckerTests: XCTestCase {
         driver.showReady { replies.append($0) }
         XCTAssertTrue(replies.isEmpty)
         XCTAssertFalse(driver.isUpdating)
-        XCTAssertFalse(driver.shouldProbe)
+        assertProbeIsBlocked(driver)
         driver.install { XCTFail("Downloaded a second time") }
         XCTAssertTrue(replies.isEmpty)
         driver.canRelaunch = { true }
@@ -133,7 +135,7 @@ final class UpdateCheckerTests: XCTestCase {
                            error: NSError(domain: SUSparkleErrorDomain, code: Int(code.rawValue)))
             XCTAssertNil(driver.availableVersion)
             XCTAssertNotNil(driver.failureMessage)
-            XCTAssertFalse(driver.shouldProbe)
+            XCTAssertEqual(driver.manualCheckState, .idle)
         }
     }
 
@@ -178,9 +180,181 @@ final class UpdateCheckerTests: XCTestCase {
     }
 
     @MainActor
+    func testManualCheckJoinsLaunchProbeAndCanImmediatelyCheckAgain() {
+        let driver = UpdateDriver()
+        let updater = recordingUpdater(driver)
+        driver.probe(using: updater, manually: false)
+        XCTAssertEqual(driver.manualCheckState, .idle)
+        driver.probe(using: updater, manually: true)
+        driver.probe(using: updater, manually: true)
+        XCTAssertEqual(driver.manualCheckState, .checking)
+        XCTAssertEqual(updater.probes, 1)
+
+        let noUpdate = notFound(.onLatestVersion)
+        driver.updaterDidNotFindUpdate(updater, error: noUpdate)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: noUpdate)
+        XCTAssertEqual(driver.manualCheckState, .upToDate)
+        driver.probe(using: updater, manually: true)
+        XCTAssertEqual(updater.probes, 2)
+        driver.clearManualCheckFeedback()
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: noUpdate)
+        XCTAssertEqual(driver.manualCheckState, .idle)
+        XCTAssertEqual(updater.installRequests, 0)
+    }
+
+    @MainActor
+    func testManualCheckOnlyReportsCurrentForConfirmedLatestAndCanRetryFailure() {
+        let driver = UpdateDriver()
+        let updater = recordingUpdater(driver)
+        for error: Error? in [URLError(.notConnectedToInternet), notFound(.systemIsTooOld),
+                              notFound(.unknown), notFound(.onLatestVersion, hasLatestItem: false), nil] {
+            driver.probe(using: updater, manually: true)
+            XCTAssertEqual(driver.manualCheckState, .checking)
+            driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: error)
+            XCTAssertEqual(driver.manualCheckState, .failed)
+        }
+        driver.probe(using: updater, manually: true)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: notFound(.onNewerThanLatestVersion))
+        XCTAssertEqual(driver.manualCheckState, .upToDate)
+        driver.clearManualCheckFeedback()
+        XCTAssertEqual(driver.manualCheckState, .idle)
+        XCTAssertEqual(updater.installRequests, 0)
+    }
+
+    @MainActor
+    func testManualRecheckOfKnownUpdateSurvivesTimeoutAndDetectsWithdrawalWithoutInstalling() {
+        let driver = availableUpdate()
+        let updater = recordingUpdater(driver)
+        driver.probe(using: updater, manually: false)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: URLError(.timedOut))
+        XCTAssertEqual(driver.availableVersion, "1.2")
+        XCTAssertEqual(driver.manualCheckState, .idle)
+        XCTAssertNil(driver.failureMessage)
+        driver.probe(using: updater, manually: true)
+        XCTAssertEqual(driver.manualCheckState, .checking)
+        XCTAssertEqual(updater.probes, 2)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: URLError(.timedOut))
+        XCTAssertEqual(driver.manualCheckState, .failed)
+        XCTAssertEqual(driver.availableVersion, "1.2")
+        driver.probe(using: updater, manually: true)
+        let noUpdate = notFound(.onLatestVersion)
+        driver.updaterDidNotFindUpdate(updater, error: noUpdate)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: noUpdate)
+        XCTAssertEqual(driver.manualCheckState, .upToDate)
+        XCTAssertNil(driver.availableVersion)
+        XCTAssertEqual(updater.probes, 3)
+        XCTAssertEqual(updater.installRequests, 0)
+    }
+
+    @MainActor
+    func testInstallationClickDuringProbeWaitsForItsResult() {
+        for error: Error? in [nil, URLError(.networkConnectionLost)] {
+            var driver: UpdateDriver!
+            var updater: RecordingUpdater!
+            let checker = UpdateChecker(startUpdater: { newDriver in
+                driver = newDriver
+                updater = self.recordingUpdater(newDriver)
+                return updater
+            })
+            checker.startAutomaticChecks()
+            defer { checker.stopAutomaticChecks() }
+            driver.respondToOffer(version: "1.2", userInitiated: false) { XCTAssertEqual($0, .dismiss) }
+            updater.simulateBusySession = true
+            checker.install()
+            checker.checkManually()
+            checker.install()
+            XCTAssertEqual(updater.probes, 1)
+            XCTAssertEqual(updater.installRequests, 0)
+            updater.simulateBusySession = false
+            driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: error)
+            XCTAssertEqual(updater.installRequests, error == nil ? 1 : 0)
+            XCTAssertEqual(driver.isUpdating, error == nil)
+            XCTAssertFalse(driver.isRelaunching)
+        }
+    }
+
+    @MainActor
+    func testLaunchAndHourlyChecksUseOneLoopAndStopWhenCancelled() async {
+        let (times, signal) = AsyncStream<Duration>.makeStream()
+        var now = Duration.zero
+        let firstWait = expectation(description: "first hourly wait")
+        let beforeDeadline = expectation(description: "still waiting just before the hour")
+        let secondWait = expectation(description: "new hour starts after waking")
+        var waits = [Duration]()
+        var driver: UpdateDriver!
+        var updater: RecordingUpdater!
+        let checker = UpdateChecker(startUpdater: { newDriver in
+            driver = newDriver
+            updater = self.recordingUpdater(newDriver)
+            return updater
+        }, sleep: { duration in
+            waits.append(duration)
+            if waits.count == 1 { firstWait.fulfill() }
+            if waits.count == 2 { secondWait.fulfill() }
+            let deadline = now + duration
+            for await instant in times {
+                now = instant
+                if now >= deadline { return }
+                beforeDeadline.fulfill()
+            }
+            throw CancellationError()
+        })
+        checker.startAutomaticChecks()
+        checker.startAutomaticChecks()
+        XCTAssertEqual(updater.probes, 1)
+        XCTAssertEqual(checker.manualCheckState, .idle)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: URLError(.timedOut))
+        await fulfillment(of: [firstWait], timeout: 5)
+        signal.yield(.seconds(3599))
+        await fulfillment(of: [beforeDeadline], timeout: 5)
+        XCTAssertEqual(updater.probes, 1)
+        signal.yield(.seconds(5 * 3600))
+        await fulfillment(of: [secondWait], timeout: 5)
+        XCTAssertEqual(waits, [.seconds(3600), .seconds(3600)])
+        XCTAssertEqual(updater.probes, 2)
+        checker.stopAutomaticChecks()
+        signal.finish()
+        await Task.yield()
+        XCTAssertEqual(updater.probes, 2)
+        XCTAssertEqual(updater.installRequests, 0)
+    }
+
+    private func notFound(_ reason: SPUNoUpdateFoundReason, hasLatestItem: Bool = true) -> NSError {
+        var info: [String: Any] = [SPUNoUpdateFoundReasonKey: NSNumber(value: reason.rawValue)]
+        if hasLatestItem { info[SPULatestAppcastItemFoundKey] = SUAppcastItem.empty() }
+        return NSError(domain: SUSparkleErrorDomain, code: Int(SUError.noUpdateError.rawValue), userInfo: info)
+    }
+
+    @MainActor
+    private func recordingUpdater(_ driver: UpdateDriver) -> RecordingUpdater {
+        RecordingUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: driver)
+    }
+
+    @MainActor
+    private func assertProbeIsBlocked(_ driver: UpdateDriver, file: StaticString = #filePath, line: UInt = #line) {
+        let updater = recordingUpdater(driver)
+        driver.probe(using: updater, manually: false)
+        driver.probe(using: updater, manually: true)
+        XCTAssertEqual(driver.manualCheckState, .unavailable, file: file, line: line)
+        XCTAssertEqual(updater.probes, 0, file: file, line: line)
+    }
+
+    @MainActor
     private func availableUpdate() -> UpdateDriver {
         let driver = UpdateDriver()
         driver.respondToOffer(version: "1.2", userInitiated: false) { XCTAssertEqual($0, .dismiss) }
         return driver
     }
+}
+
+@MainActor
+private final class RecordingUpdater: SPUUpdater {
+    private(set) var probes = 0
+    private(set) var installRequests = 0
+
+    var simulateBusySession = false
+    override var sessionInProgress: Bool { simulateBusySession }
+
+    override func checkForUpdateInformation() { probes += 1 }
+    override func checkForUpdates() { installRequests += 1 }
 }

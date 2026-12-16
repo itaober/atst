@@ -47,20 +47,47 @@ final class ProviderTests: XCTestCase {
         } catch AppError.textTooLong {}
     }
 
-    func testGoogleFormDoesNotLosePlusOrMoveSourceToURL() throws {
+    func testGooglePostsOneFormFieldPerLine() throws {
         let provider = GoogleProvider(targetLanguage: "简体中文")
-        let request = try provider.request(lines: ["C++", "Save & Close", "a?=b#42"])
+        let lines = ["C++ & C#", "a=b?\n换行 👩🏽‍💻", "C++ & C#"]
+        let request = try provider.request(lines: lines)
         XCTAssertEqual(request.httpMethod, "POST")
         let url = try XCTUnwrap(request.url)
         XCTAssertEqual(url.scheme, "https")
         XCTAssertEqual(url.host, "translate.googleapis.com")
-        XCTAssertFalse(url.absoluteString.contains("Save"))
+        XCTAssertEqual(url.path, "/translate_a/t")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [
+            .init(name: "client", value: "gtx"), .init(name: "sl", value: "auto"), .init(name: "tl", value: "zh-CN")
+        ])
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded; charset=utf-8")
         let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
-        XCTAssertFalse(body.contains("+"))
-        XCTAssertEqual(body.removingPercentEncoding, "q=C++\nSave & Close\na?=b#42")
-        let payload = Data(#"{"sentences":[{"trans":"第一句。"},{"trans":"第二句。\n"},{"trans":"C++"}]}"#.utf8)
-        XCTAssertEqual(try GoogleProvider.decode(payload), ["第一句。第二句。", "C++"])
+        var form = URLComponents()
+        form.percentEncodedQuery = body.replacingOccurrences(of: "+", with: "%20")
+        XCTAssertEqual(form.queryItems, lines.map { URLQueryItem(name: "q", value: $0) })
+    }
+
+    func testGoogleDecodesEachTranslationAndRejectsMalformedRows() throws {
+        let payload = Data(#"[["第一句。\n第二句。","en"],["C++","fr"]]"#.utf8)
+        XCTAssertEqual(try GoogleProvider.decode(payload), ["第一句。\n第二句。", "C++"])
+        XCTAssertThrowsError(try GoogleProvider.decode(Data(#"[["甲","en"],[],["丙","en"]]"#.utf8)))
         XCTAssertThrowsError(try GoogleProvider.decode(Data("{}".utf8)))
+    }
+
+    func testMicrosoftPostsAnOrderedArrayToTheScriptSpecificTarget() throws {
+        let lines = ["C++ & C#", "a=b?\n换行 👩🏽‍💻", "C++ & C#"]
+        for (language, code) in [("简体中文", "zh-Hans"), ("繁体中文", "zh-Hant"), ("Japanese", "ja")] {
+            let request = try MicrosoftProvider(targetLanguage: language).request(lines: lines)
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.scheme, "https")
+            XCTAssertEqual(url.host, "edge.microsoft.com")
+            XCTAssertEqual(url.path, "/translate/translatetext")
+            XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [
+                .init(name: "to", value: code), .init(name: "isEnterpriseClient", value: "false")
+            ])
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            XCTAssertEqual(try JSONDecoder().decode([String].self, from: XCTUnwrap(request.httpBody)), lines)
+        }
     }
 
     func testCloudRequestPayloads() throws {

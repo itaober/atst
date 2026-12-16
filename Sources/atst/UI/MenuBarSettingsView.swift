@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import SwiftUI
 
@@ -63,8 +64,21 @@ struct MenuBarSettingsView: View {
             routeStack = destination == .general ? [] : [destination]
             settingsStore.requestedPage = nil
         }
-        .onReceive(settingsStore.didClosePanel) { flushPendingSave() }
-        .onDisappear { flushPendingSave() }
+        .onReceive(settingsStore.didClosePanel) { finishPanelSession() }
+        .onDisappear { finishPanelSession() }
+        .onChange(of: updateChecker.manualCheckState) { previous, state in
+            if let message = manualCheckMessage {
+                AccessibilityNotification.Announcement(message).post()
+            } else if previous == .checking, state == .idle, updateChecker.hasUpdate {
+                AccessibilityNotification.Announcement(L.pick("Update available", "有可用更新")).post()
+            }
+        }
+        .task(id: updateChecker.manualCheckState) {
+            let state = updateChecker.manualCheckState
+            guard state == .upToDate || state == .failed else { return }
+            do { try await Task.sleep(for: .seconds(state == .upToDate ? 3 : 8)) } catch { return }
+            if updateChecker.manualCheckState == state { updateChecker.clearManualCheckFeedback() }
+        }
         .alert(L.pick("Reset all settings?", "重置全部设置？"), isPresented: $confirmReset) {
             Button(L.pick("Reset", "重置"), role: .destructive) {
                 draft = draft.resettingPreferences
@@ -134,11 +148,6 @@ struct MenuBarSettingsView: View {
                 .help(L.pick("Back", "返回"))
             }
 
-            // Title with version suffix. On the root page the version is
-            // a clickable link to the current release page (so users can
-            // jump to the release notes for what they're running). On
-            // sub-pages, the title becomes the page name and the version
-            // affix is suppressed to avoid header clutter.
             if routeStack.isEmpty {
                 rootTitleLabel
             } else {
@@ -150,11 +159,21 @@ struct MenuBarSettingsView: View {
 
             Spacer()
 
-            if routeStack.isEmpty, updateChecker.hasUpdate || updateChecker.isUpdating {
-                updateButton
-            }
-
             if routeStack.isEmpty {
+                if let message = manualCheckMessage {
+                    if updateChecker.manualCheckState == .failed {
+                        Button(message, action: updateChecker.checkManually)
+                            .buttonStyle(.link)
+                            .font(.system(size: 11))
+                    } else {
+                        Text(message)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if updateChecker.hasUpdate || updateChecker.isUpdating {
+                    updateButton
+                }
                 Button {
                     flushPendingSave()
                     onQuit()
@@ -174,35 +193,39 @@ struct MenuBarSettingsView: View {
         .padding(.vertical, 10)
     }
 
-    /// Root-page title: "atst" name + clickable version tag. The tag
-    /// opens the matching release page; for dev builds it links to the
-    /// releases index instead. Kept as a Button (vs raw Text + Link) so
-    /// the hit target is a single rectangle and there's a visible
-    /// hover state.
     private var rootTitleLabel: some View {
-        Button {
-            NSWorkspace.shared.open(Branding.currentReleaseURL)
-        } label: {
-            // `.firstTextBaseline` makes the two labels sit on a shared
-            // typographic baseline — the bottom of "atst" lines up with
-            // the bottom of "v0.1.4". Default `.center` HStack alignment
-            // floats the smaller version label vertically centered next
-            // to the bigger app name, which looks lopsided.
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Branding.appName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(Branding.appName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+            Menu {
+                Button(L.pick("Check for Updates", "检查更新"), action: updateChecker.checkManually)
+                    .disabled(updateChecker.manualCheckState == .unavailable || updateChecker.manualCheckState == .checking)
+                Button(L.pick("View Release Notes", "查看发布说明")) {
+                    NSWorkspace.shared.open(Branding.currentReleaseURL)
+                }
+            } label: {
                 Text(Branding.versionDisplay)
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(.tertiary)
             }
-            .contentShape(Rectangle())
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(updateChecker.manualCheckState == .unavailable
+                  ? L.pick("View release notes", "查看发布说明")
+                  : L.pick("Check for updates or view release notes", "检查更新或查看发布说明"))
         }
-        .buttonStyle(.plain)
-        .help(L.pick(
-            "Open release page for \(Branding.versionDisplay)",
-            "打开 \(Branding.versionDisplay) 的 release 页面"
-        ))
+    }
+
+    private var manualCheckMessage: String? {
+        switch updateChecker.manualCheckState {
+        case .checking: return L.pick("Checking…", "正在检查…")
+        case .upToDate: return L.pick("Up to date", "已是最新版本")
+        case .failed: return L.pick("Check failed · Retry", "检查失败，重试")
+        case .idle, .unavailable: return nil
+        }
     }
 
     @ViewBuilder
@@ -338,6 +361,11 @@ struct MenuBarSettingsView: View {
         } catch {
             saveError = (error as? SettingsError)?.errorDescription ?? L.pick("Unable to save settings", "设置保存失败")
         }
+    }
+
+    private func finishPanelSession() {
+        updateChecker.clearManualCheckFeedback()
+        flushPendingSave()
     }
 
     private func flushPendingSave() {
