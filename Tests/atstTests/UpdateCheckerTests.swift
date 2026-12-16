@@ -112,8 +112,53 @@ final class UpdateCheckerTests: XCTestCase {
     }
 
     @MainActor
+    func testWithdrawnUpdateRemovesRetryMessage() {
+        let driver = availableUpdate()
+        driver.canRelaunch = { false }
+        driver.install { XCTFail("Unexpected installation") }
+        XCTAssertNotNil(driver.failureMessage)
+        driver.showUpdateNotFoundWithError(NSError(domain: SUSparkleErrorDomain, code: Int(SUError.noUpdateError.rawValue))) {}
+        XCTAssertNil(driver.availableVersion)
+        XCTAssertNil(driver.failureMessage)
+    }
+
+    @MainActor
+    func testReadOnlyLocationExplainsWhyUpdatesAreUnavailable() {
+        for code in [SUError.runningFromDiskImageError, .runningTranslocated] {
+            let driver = UpdateDriver()
+            let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: driver)
+            driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: URLError(.notConnectedToInternet))
+            XCTAssertNil(driver.failureMessage)
+            driver.updater(updater, didFinishUpdateCycleFor: .updateInformation,
+                           error: NSError(domain: SUSparkleErrorDomain, code: Int(code.rawValue)))
+            XCTAssertNil(driver.availableVersion)
+            XCTAssertNotNil(driver.failureMessage)
+            XCTAssertFalse(driver.shouldProbe)
+        }
+    }
+
+    @MainActor
+    func testNestedSparkleVerificationFailureIsDifferentFromNetworkFailure() {
+        func failureMessage(for error: Error) -> String? {
+            let driver = availableUpdate()
+            driver.install {}
+            driver.showUpdaterError(error) {}
+            driver.dismissUpdateInstallation()
+            return driver.failureMessage
+        }
+        let verification = NSError(domain: SUSparkleErrorDomain, code: Int(SUError.validationError.rawValue))
+        let wrapped = (0..<2).reduce(verification) { underlying, _ in
+            NSError(domain: SUSparkleErrorDomain, code: Int(SUError.installationError.rawValue),
+                    userInfo: [NSUnderlyingErrorKey: underlying])
+        }
+        XCTAssertEqual(failureMessage(for: wrapped), failureMessage(for: verification))
+        XCTAssertNotEqual(failureMessage(for: wrapped), failureMessage(for: URLError(.networkConnectionLost)))
+    }
+
+    @MainActor
     func testSignatureOrNetworkFailureDoesNotInstallAndCanRetry() {
         for error in [NSError(domain: SUSparkleErrorDomain, code: Int(SUError.signatureError.rawValue)),
+                      NSError(domain: SUSparkleErrorDomain, code: Int(SUError.appcastParseError.rawValue)),
                       URLError(.networkConnectionLost) as NSError] {
             let driver = availableUpdate()
             driver.install {}

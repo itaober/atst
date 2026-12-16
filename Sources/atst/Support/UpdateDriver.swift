@@ -10,13 +10,34 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     }
 
     private enum Failure {
-        case busy, verification, install
+        case busy, location, verification, install
+
+        init(_ error: Error) {
+            var cause = error as NSError
+            for _ in 0..<4 {
+                guard cause.domain == SUSparkleErrorDomain, let code = Int32(exactly: cause.code) else { break }
+                switch SUError(rawValue: code) {
+                case .runningFromDiskImageError, .runningTranslocated:
+                    self = .location
+                    return
+                case .appcastParseError, .signatureError, .validationError:
+                    self = .verification
+                    return
+                default:
+                    break
+                }
+                guard let nested = cause.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+                cause = nested
+            }
+            self = .install
+        }
 
         var message: String {
             switch self {
-            case .busy: return L.pick("Finish translating or editing, then try again.", "请先结束翻译或编辑，再点更新。")
-            case .verification: return L.pick("Update verification failed. Try again later.", "更新验证失败，请稍后重试。")
-            case .install: return L.pick("Update failed. Click Update to retry.", "更新失败，点更新重试。")
+            case .busy: return L.pick("Finish translating or editing first.", "请先结束翻译或编辑，再点更新。")
+            case .location: return L.pick("Reopen \(Branding.appName) from Applications.", "请将 \(Branding.appName) 拖到「应用程序」后重新打开。")
+            case .verification: return L.pick("Update could not be verified.", "更新验证失败，请稍后重试。")
+            case .install: return L.pick("Update failed. Try again.", "更新失败，请再点「更新」。")
             }
         }
     }
@@ -37,7 +58,9 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
         return lastProbe.map { Date().timeIntervalSince($0) >= 4 * 60 * 60 } ?? true
     }
 
-    var failureMessage: String? { failure?.message }
+    var failureMessage: String? {
+        availableVersion != nil || failure == .location ? failure?.message : nil
+    }
     var isUpdating: Bool {
         switch phase {
         case .requested, .relaunching, .awaitingQuitRetry: return true
@@ -93,18 +116,26 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         if !isUpdating {
-            availableVersion = installableVersion(item)
+            let version = installableVersion(item)
+            if availableVersion != version { failure = nil }
+            availableVersion = version
         }
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
         availableVersion = nil
+        failure = nil
         lastProbe = Date()
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         if updateCheck == .updateInformation {
             if error == nil { lastProbe = Date() }
+            if let error, Failure(error) == .location {
+                availableVersion = nil
+                failure = .location
+                lastProbe = Date()
+            }
             // Sparkle releases the probing session before this callback. A click during the probe can now proceed.
             if isUpdating {
                 if availableVersion != nil {
@@ -115,7 +146,7 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
             }
         } else {
             if let error, isUpdating, availableVersion != nil, failure == nil {
-                recordError(error)
+                failure = Failure(error)
             }
             dismissUpdateInstallation()
         }
@@ -170,17 +201,12 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
 
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
         availableVersion = nil
+        failure = nil
         acknowledgement()
     }
 
-    private func recordError(_ error: Error) {
-        let error = error as NSError
-        let verificationCodes = [SUError.signatureError, .validationError].map { Int($0.rawValue) }
-        failure = error.domain == SUSparkleErrorDomain && verificationCodes.contains(error.code) ? .verification : .install
-    }
-
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
-        if isUpdating { recordError(error) }
+        if isUpdating { failure = Failure(error) }
         acknowledgement()
     }
 

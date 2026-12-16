@@ -36,8 +36,10 @@ test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = dev.local.atst
 test "$(plutil -extract SUEnableAutomaticChecks raw "$PLIST")" = false
 test "$(plutil -extract SUAllowsAutomaticUpdates raw "$PLIST")" = false
+test "$(plutil -extract SUAllowsPackageUpdates raw "$PLIST")" = false
 test "$(plutil -extract SUVerifyUpdateBeforeExtraction raw "$PLIST")" = true
 test "$(plutil -extract SURequireSignedFeed raw "$PLIST")" = true
+test "$(plutil -extract SURequireFeedBundleIdentifier raw "$PLIST")" = true
 [[ "$(plutil -extract SUSignedFeedFailureExpirationInterval raw "$PLIST")" =~ ^0([.]0+)?$ ]]
 if [[ -n "${ATST_SPARKLE_PUBLIC_KEY:-}" ]]; then
   test "$(plutil -extract SUPublicEDKey raw "$PLIST")" = "$ATST_SPARKLE_PUBLIC_KEY"

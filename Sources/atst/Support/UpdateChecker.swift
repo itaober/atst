@@ -28,6 +28,8 @@ final class UpdateChecker: ObservableObject {
                   let url = URL(string: rawURL), url.scheme == "https", url.host != nil,
                   bundle.object(forInfoDictionaryKey: "SUPublicEDKey") != nil,
                   bundle.object(forInfoDictionaryKey: "SURequireSignedFeed") as? Bool == true,
+                  bundle.object(forInfoDictionaryKey: "SURequireFeedBundleIdentifier") as? Bool == true,
+                  bundle.object(forInfoDictionaryKey: "SUAllowsPackageUpdates") as? Bool == false,
                   bundle.object(forInfoDictionaryKey: "SUVerifyUpdateBeforeExtraction") as? Bool == true,
                   bundle.object(forInfoDictionaryKey: "SUAllowsAutomaticUpdates") as? Bool == false else { return }
 

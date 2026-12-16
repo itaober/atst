@@ -114,12 +114,13 @@ DMG_PATH="$RELEASE_DIR/atst.dmg"
 FEED_PATH="$RELEASE_DIR/appcast.xml"
 DOWNLOAD_PREFIX="https://github.com/itaober/atst/releases/download/$VERSION/"
 if ! "$SPARKLE_BIN/generate_appcast" --account atst --maximum-deltas 0 \
-    --download-url-prefix "$DOWNLOAD_PREFIX" "$RELEASE_DIR" >/dev/null; then
+    --download-url-prefix "$DOWNLOAD_PREFIX" -o "$FEED_PATH" "$RELEASE_DIR" >/dev/null; then
   echo "Sparkle could not generate the signed appcast" >&2
   exit 1
 fi
 
 "$SPARKLE_BIN/sign_update" --account atst --verify "$FEED_PATH" >/dev/null
+test "$(xmllint --xpath 'string(/rss/channel/*[local-name()="bundleIdentifier"])' "$FEED_PATH")" = dev.local.atst
 test "$(xmllint --xpath 'string(/rss/channel/item/enclosure/@url)' "$FEED_PATH")" = "${DOWNLOAD_PREFIX}atst.dmg"
 test "$(xmllint --xpath 'string(/rss/channel/item/*[local-name()="version"])' "$FEED_PATH")" = "${VERSION#v}"
 DMG_SIGNATURE="$(xmllint --xpath 'string(/rss/channel/item/enclosure/@*[local-name()="edSignature"])' "$FEED_PATH")"

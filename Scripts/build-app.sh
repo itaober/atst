@@ -99,9 +99,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <false/>
   <key>SUAllowsAutomaticUpdates</key>
   <false/>
+  <key>SUAllowsPackageUpdates</key>
+  <false/>
   <key>SUVerifyUpdateBeforeExtraction</key>
   <true/>
   <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SURequireFeedBundleIdentifier</key>
   <true/>
   <key>SUSignedFeedFailureExpirationInterval</key>
   <real>0</real>
