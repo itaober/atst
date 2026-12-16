@@ -1,0 +1,246 @@
+import Combine
+import Foundation
+import Sparkle
+
+@MainActor
+final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterDelegate {
+    private enum Phase {
+        case idle, requested, relaunching, awaitingQuitRetry
+        case ready(() -> Void)
+    }
+
+    private enum Failure {
+        case busy, verification, install
+
+        var message: String {
+            switch self {
+            case .busy: return L.pick("Finish translating or editing, then try again.", "请先结束翻译或编辑，再点更新。")
+            case .verification: return L.pick("Update verification failed. Try again later.", "更新验证失败，请稍后重试。")
+            case .install: return L.pick("Update failed. Click Update to retry.", "更新失败，点更新重试。")
+            }
+        }
+    }
+
+    @Published private var phase: Phase = .idle
+    @Published private var failure: Failure?
+    @Published private(set) var availableVersion: String?
+    @Published private(set) var progress: Double?
+
+    var canRelaunch: () -> Bool = { true }
+    private var retryTermination: (() -> Void)?
+    private var lastProbe: Date?
+    private var expectedBytes: Double = 0
+    private var receivedBytes: Double = 0
+
+    var shouldProbe: Bool {
+        guard case .idle = phase else { return false }
+        return lastProbe.map { Date().timeIntervalSince($0) >= 4 * 60 * 60 } ?? true
+    }
+
+    var failureMessage: String? { failure?.message }
+    var isUpdating: Bool {
+        switch phase {
+        case .requested, .relaunching, .awaitingQuitRetry: return true
+        default: return false
+        }
+    }
+    var isRelaunching: Bool {
+        if case .relaunching = phase { return true }
+        return false
+    }
+
+    func install(start: () -> Void) {
+        guard availableVersion != nil, !isUpdating else { return }
+        guard canRelaunch() else {
+            failure = .busy
+            return
+        }
+        switch phase {
+        case .idle:
+            failure = nil
+            phase = .requested
+            start()
+        case .ready(let resume):
+            failure = nil
+            phase = .relaunching
+            resume()
+        case .requested, .relaunching, .awaitingQuitRetry:
+            break
+        }
+    }
+
+    func relaunchWasCancelled() {
+        guard isRelaunching else { return }
+        phase = retryTermination.map(Phase.ready) ?? .awaitingQuitRetry
+        failure = .busy
+    }
+
+    static func installableVersion(_ displayVersion: String, signature: SPUAppcastSigningValidationStatus,
+                                   fileURL: URL?, informationOnly: Bool) -> String? {
+        let version = displayVersion.hasPrefix("v") ? String(displayVersion.dropFirst()) : displayVersion
+        guard signature == .succeeded, !informationOnly, fileURL?.scheme == "https", fileURL?.host != nil,
+              (1...64).contains(version.utf8.count),
+              version.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({
+                  !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) }
+              }) else { return nil }
+        return version
+    }
+
+    private func installableVersion(_ item: SUAppcastItem) -> String? {
+        Self.installableVersion(item.displayVersionString, signature: item.signingValidationStatus,
+                                fileURL: item.fileURL, informationOnly: item.isInformationOnlyUpdate)
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        if !isUpdating {
+            availableVersion = installableVersion(item)
+        }
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
+        availableVersion = nil
+        lastProbe = Date()
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        if updateCheck == .updateInformation {
+            if error == nil { lastProbe = Date() }
+            // Sparkle releases the probing session before this callback. A click during the probe can now proceed.
+            if isUpdating {
+                if availableVersion != nil {
+                    updater.checkForUpdates()
+                } else {
+                    phase = .idle
+                }
+            }
+        } else {
+            if let error, isUpdating, availableVersion != nil, failure == nil {
+                recordError(error)
+            }
+            dismissUpdateInstallation()
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, shouldDownloadReleaseNotesForUpdate updateItem: SUAppcastItem) -> Bool { false }
+
+    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        guard isUpdating, failure == nil else { return false }
+        guard canRelaunch() else {
+            failure = .busy
+            return false
+        }
+        phase = .relaunching
+        progress = nil
+        return true
+    }
+
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
+    }
+
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {}
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
+
+    func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
+                         reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        respondToOffer(version: installableVersion(appcastItem), userInitiated: state.userInitiated,
+                       alreadyInstalling: state.stage == .installing, reply: reply)
+    }
+
+    func respondToOffer(version: String?, userInitiated: Bool, alreadyInstalling: Bool = false,
+                        reply: (SPUUserUpdateChoice) -> Void) {
+        guard let version else {
+            if isUpdating { failure = .verification }
+            reply(alreadyInstalling ? .skip : .dismiss)
+            return
+        }
+        availableVersion = version
+        guard userInitiated, failure == nil, case .requested = phase else {
+            reply(.dismiss)
+            return
+        }
+        guard canRelaunch() else {
+            failure = .busy
+            reply(.dismiss)
+            return
+        }
+        reply(.install)
+    }
+
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        availableVersion = nil
+        acknowledgement()
+    }
+
+    private func recordError(_ error: Error) {
+        let error = error as NSError
+        let verificationCodes = [SUError.signatureError, .validationError].map { Int($0.rawValue) }
+        failure = error.domain == SUSparkleErrorDomain && verificationCodes.contains(error.code) ? .verification : .install
+    }
+
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        if isUpdating { recordError(error) }
+        acknowledgement()
+    }
+
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        receivedBytes = 0
+        expectedBytes = 0
+        progress = nil
+    }
+
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        expectedBytes = Double(expectedContentLength)
+        updateDownloadProgress()
+    }
+
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        receivedBytes += Double(length)
+        updateDownloadProgress()
+    }
+
+    private func updateDownloadProgress() {
+        progress = expectedBytes > 0 ? min(1, receivedBytes / expectedBytes) : nil
+    }
+
+    func showDownloadDidStartExtractingUpdate() { progress = nil }
+
+    func showExtractionReceivedProgress(_ progress: Double) {
+        self.progress = progress.isFinite ? min(1, max(0, progress)) : nil
+    }
+
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        progress = nil
+        guard failure == nil, case .requested = phase else {
+            // Dismissing a prepared update would still allow Sparkle to install it on ordinary quit.
+            reply(.skip)
+            return
+        }
+        if canRelaunch() {
+            phase = .relaunching
+            reply(.install)
+        } else {
+            failure = .busy
+            phase = .ready { reply(.install) }
+        }
+    }
+
+    func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
+        retryTermination = applicationTerminated ? nil : retryTerminatingApplication
+        if case .awaitingQuitRetry = phase, let retryTermination {
+            phase = .ready(retryTermination)
+        }
+    }
+
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        availableVersion = nil
+        acknowledgement()
+    }
+
+    func dismissUpdateInstallation() {
+        phase = .idle
+        progress = nil
+        retryTermination = nil
+    }
+}
