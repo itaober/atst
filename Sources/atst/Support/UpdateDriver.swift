@@ -49,13 +49,27 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
 
     var canRelaunch: () -> Bool = { true }
     private var retryTermination: (() -> Void)?
-    private var lastProbe: Date?
+    @Published private(set) var manualCheckState: UpdateChecker.ManualCheckState = .idle
+    private var probeInProgress = false
     private var expectedBytes: Double = 0
     private var receivedBytes: Double = 0
 
-    var shouldProbe: Bool {
-        guard case .idle = phase else { return false }
-        return lastProbe.map { Date().timeIntervalSince($0) >= 4 * 60 * 60 } ?? true
+    func probe(using updater: SPUUpdater, manually: Bool) {
+        guard case .idle = phase, !manually || availableVersion == nil else { return }
+        if manually {
+            manualCheckState = .checking
+        }
+        guard !probeInProgress else { return }
+        guard !updater.sessionInProgress else {
+            if manually { manualCheckState = .failed }
+            return
+        }
+        probeInProgress = true
+        updater.checkForUpdateInformation()
+    }
+
+    func clearManualCheckFeedback() {
+        manualCheckState = .idle
     }
 
     var failureMessage: String? {
@@ -115,7 +129,7 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        if !isUpdating {
+        if probeInProgress || !isUpdating {
             let version = installableVersion(item)
             if availableVersion != version { failure = nil }
             availableVersion = version
@@ -125,22 +139,29 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
         availableVersion = nil
         failure = nil
-        lastProbe = Date()
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         if updateCheck == .updateInformation {
-            if error == nil { lastProbe = Date() }
+            probeInProgress = false
+            let manual = manualCheckState == .checking
             if let error, Failure(error) == .location {
                 availableVersion = nil
                 failure = .location
-                lastProbe = Date()
             }
-            // Sparkle releases the probing session before this callback. A click during the probe can now proceed.
-            if isUpdating {
-                if availableVersion != nil {
+            if manual {
+                if Self.isCurrentVersion(error) {
+                    manualCheckState = .upToDate
+                } else {
+                    manualCheckState = error == nil && availableVersion != nil ? .idle : .failed
+                }
+            }
+            // Sparkle has released the probe. Honor an explicit installation click made while it was running.
+            if case .requested = phase {
+                if error == nil, availableVersion != nil {
                     updater.checkForUpdates()
                 } else {
+                    if let error, availableVersion != nil { failure = Failure(error) }
                     phase = .idle
                 }
             }
@@ -150,6 +171,15 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
             }
             dismissUpdateInstallation()
         }
+    }
+
+    private static func isCurrentVersion(_ error: Error?) -> Bool {
+        guard let error = error as NSError?,
+              error.domain == SUSparkleErrorDomain, error.code == SUError.noUpdateError.rawValue,
+              error.userInfo[SPULatestAppcastItemFoundKey] is SUAppcastItem,
+              let reason = error.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber else { return false }
+        let value = SPUNoUpdateFoundReason(rawValue: reason.int32Value)
+        return value == .onLatestVersion || value == .onNewerThanLatestVersion
     }
 
     func updater(_ updater: SPUUpdater, shouldDownloadReleaseNotesForUpdate updateItem: SUAppcastItem) -> Bool { false }

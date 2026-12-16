@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let task = self.inputTask, !task.isCancelled { return false }
             return !self.panelController.hasUnfinishedWork
         }
-        updateChecker.checkInBackground()
+        updateChecker.startAutomaticChecks()
     }
 
     private func apply(_ configuration: AppConfiguration, replacing previous: AppConfiguration?) {
@@ -143,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         AppLogger.log("atst terminating")
+        updateChecker.stopAutomaticChecks()
         accessibilityWatchTimer?.invalidate()
         accessibilityWatchTimer = nil
         cancelInput()

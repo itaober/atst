@@ -58,9 +58,6 @@ final class StatusBarController: NSObject {
     private func open() {
         let panel = panel ?? makePanel()
         self.panel = panel
-        // Opportunistic refresh — checker rate-limits internally so opening
-        // settings 50 times in a row only hits the network once per 4h.
-        updateChecker.checkInBackground()
 
         guard let button = statusItem.button,
               let buttonWindow = button.window else { return }
