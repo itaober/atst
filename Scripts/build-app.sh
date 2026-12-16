@@ -11,7 +11,7 @@
 #     value at runtime to render "atst v0.1.3" in the settings header,
 #     or "atst dev" for local builds.
 #
-# Output: .build/atst.app (release-config, ad-hoc codesigned)
+# Output: .build/atst.app (release configuration)
 
 set -euo pipefail
 
@@ -27,6 +27,15 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 # CFBundleShortVersionString is the bare semver (Apple-conventional).
 VERSION="${ATST_VERSION:-dev}"
 VERSION_STRIPPED="${VERSION#v}"
+
+if [[ "$VERSION_STRIPPED" != dev && ! "$VERSION_STRIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Invalid version" >&2
+  exit 1
+fi
+if [[ ! "${ATST_NOTARIZE:-0}" =~ ^[01]$ ]]; then
+  echo "ATST_NOTARIZE must be 0 or 1" >&2
+  exit 1
+fi
 
 cd "$ROOT_DIR"
 swift build -c release
@@ -82,6 +91,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 </plist>
 PLIST
 
-/usr/bin/codesign --force --deep --sign - --requirements '=designated => identifier "dev.local.atst"' "$APP_DIR"
+if [[ "${ATST_NOTARIZE:-0}" == 1 ]]; then
+  /usr/bin/codesign --force --options runtime --timestamp --sign "Developer ID Application" "$APP_DIR"
+else
+  /usr/bin/codesign --force --sign - "$APP_DIR"
+fi
+/usr/bin/codesign --verify --strict "$APP_DIR"
 
 echo "$APP_DIR"
