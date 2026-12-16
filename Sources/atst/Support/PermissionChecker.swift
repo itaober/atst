@@ -29,6 +29,13 @@ enum PermissionChecker {
         AXIsProcessTrusted()
     }
 
+    static func shouldRequestAccessibilityOnLaunch(defaults: UserDefaults, isTrusted: Bool) -> Bool {
+        let key = "atst.accessibilityPromptedVersion"
+        guard defaults.object(forKey: key) == nil else { return false }
+        defaults.set(Branding.versionDisplay, forKey: key)
+        return !isTrusted && defaults.object(forKey: AppConfiguration.storageKey) == nil
+    }
+
     /// Shows the system "atst would like to control this computer using
     /// accessibility features" dialog with an Open System Settings button.
     static func requestAccessibility() {
