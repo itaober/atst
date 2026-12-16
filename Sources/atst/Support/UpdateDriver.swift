@@ -49,19 +49,24 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
 
     var canRelaunch: () -> Bool = { true }
     private var retryTermination: (() -> Void)?
-    @Published private(set) var manualCheckState: UpdateChecker.ManualCheckState = .idle
+    @Published private var manualCheckFeedback: UpdateChecker.ManualCheckState = .idle
     private var probeInProgress = false
     private var expectedBytes: Double = 0
     private var receivedBytes: Double = 0
 
+    var manualCheckState: UpdateChecker.ManualCheckState {
+        guard case .idle = phase else { return .unavailable }
+        return manualCheckFeedback
+    }
+
     func probe(using updater: SPUUpdater, manually: Bool) {
-        guard case .idle = phase, !manually || availableVersion == nil else { return }
+        guard case .idle = phase else { return }
         if manually {
-            manualCheckState = .checking
+            manualCheckFeedback = .checking
         }
         guard !probeInProgress else { return }
         guard !updater.sessionInProgress else {
-            if manually { manualCheckState = .failed }
+            if manually { manualCheckFeedback = .failed }
             return
         }
         probeInProgress = true
@@ -69,7 +74,7 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     }
 
     func clearManualCheckFeedback() {
-        manualCheckState = .idle
+        manualCheckFeedback = .idle
     }
 
     var failureMessage: String? {
@@ -92,6 +97,7 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
             failure = .busy
             return
         }
+        clearManualCheckFeedback()
         switch phase {
         case .idle:
             failure = nil
@@ -151,9 +157,9 @@ final class UpdateDriver: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
             }
             if manual {
                 if Self.isCurrentVersion(error) {
-                    manualCheckState = .upToDate
+                    manualCheckFeedback = .upToDate
                 } else {
-                    manualCheckState = error == nil && availableVersion != nil ? .idle : .failed
+                    manualCheckFeedback = error == nil && availableVersion != nil ? .idle : .failed
                 }
             }
             // Sparkle has released the probe. Honor an explicit installation click made while it was running.

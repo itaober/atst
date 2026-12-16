@@ -222,7 +222,7 @@ final class UpdateCheckerTests: XCTestCase {
     }
 
     @MainActor
-    func testAutomaticProbeKeepsAvailableUpdateOnTransientErrorAndNeverInstalls() {
+    func testManualRecheckOfKnownUpdateSurvivesTimeoutAndDetectsWithdrawalWithoutInstalling() {
         let driver = availableUpdate()
         let updater = recordingUpdater(driver)
         driver.probe(using: updater, manually: false)
@@ -231,7 +231,18 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(driver.manualCheckState, .idle)
         XCTAssertNil(driver.failureMessage)
         driver.probe(using: updater, manually: true)
-        XCTAssertEqual(updater.probes, 1)
+        XCTAssertEqual(driver.manualCheckState, .checking)
+        XCTAssertEqual(updater.probes, 2)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: URLError(.timedOut))
+        XCTAssertEqual(driver.manualCheckState, .failed)
+        XCTAssertEqual(driver.availableVersion, "1.2")
+        driver.probe(using: updater, manually: true)
+        let noUpdate = notFound(.onLatestVersion)
+        driver.updaterDidNotFindUpdate(updater, error: noUpdate)
+        driver.updater(updater, didFinishUpdateCycleFor: .updateInformation, error: noUpdate)
+        XCTAssertEqual(driver.manualCheckState, .upToDate)
+        XCTAssertNil(driver.availableVersion)
+        XCTAssertEqual(updater.probes, 3)
         XCTAssertEqual(updater.installRequests, 0)
     }
 
@@ -324,6 +335,7 @@ final class UpdateCheckerTests: XCTestCase {
         let updater = recordingUpdater(driver)
         driver.probe(using: updater, manually: false)
         driver.probe(using: updater, manually: true)
+        XCTAssertEqual(driver.manualCheckState, .unavailable, file: file, line: line)
         XCTAssertEqual(updater.probes, 0, file: file, line: line)
     }
 
