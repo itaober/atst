@@ -40,9 +40,10 @@ struct MenuBarSettingsView: View {
             header
             Divider()
             page
-                .disabled(settingsStore.loadError != nil)
+                .disabled(settingsStore.loadError != nil || updateChecker.isUpdating)
             Divider()
             footer
+                .disabled(updateChecker.isUpdating)
         }
         .frame(width: panelWidth)
         // Match the live tooltip + pinned notes: native Liquid Glass on
@@ -149,8 +150,8 @@ struct MenuBarSettingsView: View {
 
             Spacer()
 
-            if routeStack.isEmpty, updateChecker.hasUpdate, let latest = updateChecker.latest {
-                updateAvailableBadge(latest)
+            if routeStack.isEmpty, updateChecker.hasUpdate || updateChecker.isUpdating {
+                updateButton
             }
 
             if routeStack.isEmpty {
@@ -165,6 +166,7 @@ struct MenuBarSettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .disabled(updateChecker.isUpdating)
                 .help(L.pick("Quit \(Branding.appName)", "退出 \(Branding.appName)"))
             }
         }
@@ -203,18 +205,38 @@ struct MenuBarSettingsView: View {
         ))
     }
 
-    /// "Update available" pill rendered when GitHub reports a newer
-    /// release than what's running. Tapping opens the new release's
-    /// download page directly (not the running version's page).
-    private func updateAvailableBadge(_ latest: UpdateChecker.ReleaseInfo) -> some View {
-        Button {
-            NSWorkspace.shared.open(latest.htmlURL)
+    private var updateButton: some View {
+        let version = updateChecker.availableVersion.map { "v" + $0 }
+        let hint = L.pick(
+            "Install \(version ?? "the update") and restart \(Branding.appName)",
+            "安装 \(version ?? "新版") 并重启 \(Branding.appName)"
+        )
+        return Button {
+            guard !updateChecker.isUpdating else { return }
+            if let editor = NSApp.currentEvent?.window?.firstResponder as? NSTextView,
+               editor.window?.makeFirstResponder(nil) == false { return }
+            if draft != settingsStore.configuration || saveDebounceTask != nil || saveError != nil {
+                save()
+                guard saveError == nil else { return }
+            }
+            updateChecker.install()
         } label: {
             HStack(spacing: 4) {
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 5, height: 5)
-                Text(L.pick("Update \(latest.tagName)", "新版 \(latest.tagName)"))
+                ZStack {
+                    if !updateChecker.isUpdating {
+                        Circle().fill(Color.orange).frame(width: 5, height: 5)
+                    } else if let progress = updateChecker.progress {
+                        Circle().stroke(Color.orange.opacity(0.25), lineWidth: 1.5)
+                        Circle().trim(from: 0, to: progress)
+                            .stroke(Color.orange, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    } else {
+                        ProgressView().controlSize(.mini).tint(.orange)
+                    }
+                }
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+                Text(L.pick("Update", "更新"))
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.orange)
             }
@@ -230,7 +252,12 @@ struct MenuBarSettingsView: View {
             )
         }
         .buttonStyle(.plain)
-        .help(L.pick("Download \(latest.tagName) from GitHub", "前往 GitHub 下载 \(latest.tagName)"))
+        .disabled(updateChecker.isUpdating)
+        .help(hint)
+        .accessibilityHint(Text(hint))
+        .accessibilityValue(Text(updateChecker.isUpdating
+            ? updateChecker.progress?.formatted(.percent) ?? L.pick("Updating", "正在更新")
+            : ""))
     }
 
     private var headerTitle: String {
@@ -256,6 +283,10 @@ struct MenuBarSettingsView: View {
                         save()
                     }
                 }
+            } else if let message = updateChecker.failureMessage {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(message).lineLimit(2).help(message)
+                Spacer()
             } else {
                 Text(saveStatus)
                     .foregroundStyle(.secondary)
