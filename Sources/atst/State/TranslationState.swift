@@ -81,6 +81,22 @@ enum SegmentState: Equatable {
 }
 
 extension TranslationState {
+    var hasUnfinishedWork: Bool {
+        switch self {
+        case .input, .imageConfirmation, .screenshotLoading, .screenshotStreaming:
+            return true
+        case .text(let segments):
+            return segments.allSegments.contains {
+                switch $0.state {
+                case .loading, .streaming: return true
+                case .success, .failure: return false
+                }
+            }
+        case .idle, .screenshotSuccess, .failure:
+            return false
+        }
+    }
+
     var sourceText: String {
         switch self {
         case .text(let segments): return segments.source

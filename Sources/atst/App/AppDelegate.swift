@@ -61,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = statusBarController
         promptForAccessibilityIfNeeded()
         startAccessibilityWatch()
+        updateChecker.canRelaunch = { [weak self] in
+            guard let self else { return false }
+            if let task = self.inputTask, !task.isCancelled { return false }
+            return !self.panelController.hasUnfinishedWork
+        }
         updateChecker.checkInBackground()
     }
 
@@ -128,6 +133,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .dark:
             NSApp.appearance = NSAppearance(named: .darkAqua)
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard updateChecker.isRelaunching, !updateChecker.canRelaunch() else { return .terminateNow }
+        updateChecker.relaunchWasCancelled()
+        return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -255,19 +266,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
     }
 
-    /// The hotkey tap can't start without Accessibility, so a fresh install
-    /// would otherwise ignore ⌥D in complete silence. Prompt once per app
-    /// version: ad-hoc signatures change on every build and macOS drops the
-    /// grant with them, so an upgrade needs the nudge again while a user
-    /// who declined isn't nagged on every launch. Settings opens alongside
-    /// so the permission rows are in view.
     private func promptForAccessibilityIfNeeded() {
-        guard !PermissionChecker.isAccessibilityTrusted else { return }
-        let key = "atst.accessibilityPromptedVersion"
-        let version = Branding.versionDisplay
-        guard UserDefaults.standard.string(forKey: key) != version else { return }
-        UserDefaults.standard.set(version, forKey: key)
-        AppLogger.log("accessibility missing on launch, prompting (version=\(version))")
+        guard PermissionChecker.shouldRequestAccessibilityOnLaunch(
+            defaults: .standard, isTrusted: PermissionChecker.isAccessibilityTrusted
+        ) else { return }
         PermissionChecker.requestAccessibility()
         statusBarController.openSettings()
     }

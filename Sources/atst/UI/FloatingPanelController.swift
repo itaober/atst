@@ -28,6 +28,10 @@ final class FloatingPanelController {
 
     private var noteControllers: [PinnedNoteController] = []
 
+    var hasUnfinishedWork: Bool {
+        viewModel.state.hasUnfinishedWork || noteControllers.contains(where: \.hasUnfinishedWork)
+    }
+
     init(
         viewModel: TranslatorViewModel,
         onOpenSettings: @escaping () -> Void = {},
@@ -442,6 +446,7 @@ private final class PinnedNoteController {
     private let hostingController: NSHostingController<PinnedNoteView>
 
     var onUserClose: (() -> Void)?
+    var hasUnfinishedWork: Bool { hostingController.rootView.run.state.hasUnfinishedWork }
 
     private let layout = TooltipLayout()
     private var moveObserver: NSObjectProtocol?

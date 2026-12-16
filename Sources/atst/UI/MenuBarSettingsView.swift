@@ -40,9 +40,10 @@ struct MenuBarSettingsView: View {
             header
             Divider()
             page
-                .disabled(settingsStore.loadError != nil)
+                .disabled(settingsStore.loadError != nil || updateChecker.isUpdating)
             Divider()
             footer
+                .disabled(updateChecker.isUpdating)
         }
         .frame(width: panelWidth)
         // Match the live tooltip + pinned notes: native Liquid Glass on
@@ -149,8 +150,8 @@ struct MenuBarSettingsView: View {
 
             Spacer()
 
-            if routeStack.isEmpty, updateChecker.hasUpdate, let latest = updateChecker.latest {
-                updateAvailableBadge(latest)
+            if routeStack.isEmpty, updateChecker.hasUpdate || updateChecker.isUpdating {
+                updateButton
             }
 
             if routeStack.isEmpty {
@@ -165,6 +166,7 @@ struct MenuBarSettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .disabled(updateChecker.isUpdating)
                 .help(L.pick("Quit \(Branding.appName)", "退出 \(Branding.appName)"))
             }
         }
@@ -203,34 +205,70 @@ struct MenuBarSettingsView: View {
         ))
     }
 
-    /// "Update available" pill rendered when GitHub reports a newer
-    /// release than what's running. Tapping opens the new release's
-    /// download page directly (not the running version's page).
-    private func updateAvailableBadge(_ latest: UpdateChecker.ReleaseInfo) -> some View {
-        Button {
-            NSWorkspace.shared.open(latest.htmlURL)
-        } label: {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 5, height: 5)
-                Text(L.pick("Update \(latest.tagName)", "新版 \(latest.tagName)"))
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.orange)
+    @ViewBuilder
+    private var updateButton: some View {
+        let version = updateChecker.availableVersion.map { "v" + $0 }
+        let hint = L.pick(
+            "Install \(version ?? "the update") and restart \(Branding.appName)",
+            "安装 \(version ?? "新版") 并重启 \(Branding.appName)"
+        )
+        if updateChecker.isUpdating {
+            updateLabel
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(Text(updateChecker.progress?.formatted(.percent) ?? L.pick("Updating", "正在更新")))
+                .help(hint)
+        } else {
+            Button {
+                if let editor = NSApp.currentEvent?.window?.firstResponder as? NSTextView,
+                   editor.window?.makeFirstResponder(nil) == false { return }
+                if draft != settingsStore.configuration || saveDebounceTask != nil || saveError != nil {
+                    save()
+                    guard saveError == nil else { return }
+                }
+                updateChecker.install()
+            } label: {
+                updateLabel
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.orange.opacity(0.12))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.5)
-            )
+            .buttonStyle(.plain)
+            .help(hint)
+            .accessibilityHint(Text(hint))
         }
-        .buttonStyle(.plain)
-        .help(L.pick("Download \(latest.tagName) from GitHub", "前往 GitHub 下载 \(latest.tagName)"))
+    }
+
+    private var updateLabel: some View {
+        HStack(spacing: 4) {
+            ZStack {
+                if !updateChecker.isUpdating {
+                    Circle().frame(width: 5, height: 5)
+                } else {
+                    Circle().stroke(.orange.opacity(0.25), lineWidth: 1.5)
+                    if let progress = updateChecker.progress, progress > 0 {
+                        updateArc(progress).rotationEffect(.degrees(-90))
+                    } else {
+                        updateArc(0.66)
+                            .phaseAnimator([false, true]) { arc, rotating in
+                                arc.rotationEffect(.degrees(rotating ? 360 : 0))
+                            } animation: { rotating in
+                                rotating ? .linear(duration: 0.85) : nil
+                            }
+                    }
+                }
+            }
+            .frame(width: 10, height: 10)
+            .accessibilityHidden(true)
+            Text(L.pick("Update", "更新"))
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+        }
+        .foregroundStyle(.orange)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(.orange.opacity(0.12), in: Capsule())
+        .overlay(Capsule().strokeBorder(.orange.opacity(0.3), lineWidth: 0.5))
+    }
+
+    private func updateArc(_ fraction: Double) -> some View {
+        Circle().trim(from: 0, to: fraction)
+            .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
     }
 
     private var headerTitle: String {
@@ -257,8 +295,12 @@ struct MenuBarSettingsView: View {
                     }
                 }
             } else {
-                Text(saveStatus)
-                    .foregroundStyle(.secondary)
+                if routeStack.isEmpty, let message = updateChecker.failureMessage {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(message).lineLimit(2).help(message)
+                } else {
+                    Text(saveStatus).foregroundStyle(.secondary)
+                }
                 Spacer()
                 if routeStack.isEmpty {
                     Button(L.pick("Reset all settings", "重置全部设置")) { confirmReset = true }

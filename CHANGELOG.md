@@ -6,7 +6,12 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
-(no changes yet)
+## v0.6.0
+
+- This release adds in-app updates for future versions. Click **Update** in the menu bar to download, verify, install, and restart. A ring shows progress.
+- Updates wait for you to finish translating or editing and preserve your settings and glossary.
+- atst no longer requests Accessibility on every upgrade. macOS may still ask you to renew permissions.
+- The [installation guide](https://github.com/itaober/atst/blob/v0.6.0/README.md#install) now covers first launch and upgrading from v0.5.0 or earlier.
 
 ## v0.5.0
 

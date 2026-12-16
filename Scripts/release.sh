@@ -13,8 +13,8 @@
 #   4. Tags HEAD with the version
 #   5. Pushes the tag to origin
 #   6. Creates a GitHub release titled exactly with the version, body
-#      auto-stitched from the two CHANGELOG sections (EN + zh-CN), DMG
-#      attached
+#      auto-stitched from the two CHANGELOG sections (EN + zh-CN), DMG and
+#      signed appcast attached
 #
 # Notes:
 #   - The script refuses to run if the working tree is dirty or the
@@ -81,6 +81,19 @@ if [[ -z "$ZH_NOTES" ]]; then
   exit 1
 fi
 
+if [[ "$(uname -m)" != arm64 ]]; then
+  echo "Build the release on Apple Silicon" >&2
+  exit 1
+fi
+
+swift package resolve
+SPARKLE_BIN="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin"
+if ! ATST_SPARKLE_PUBLIC_KEY="$("$SPARKLE_BIN/generate_keys" --account atst -p 2>/dev/null)" || [[ -z "$ATST_SPARKLE_PUBLIC_KEY" ]]; then
+  echo "An existing Sparkle signing identity for the atst account is required" >&2
+  exit 1
+fi
+export ATST_SPARKLE_PUBLIC_KEY
+
 echo "→ Building DMG (with version $VERSION baked into Info.plist)"
 # Export ATST_VERSION so build-app.sh writes the right CFBundleShortVersionString
 # into the .app's Info.plist. Without this the version string would default
@@ -93,6 +106,25 @@ if [[ ! -f "$DMG_PATH" ]]; then
   echo "✗ DMG missing at $DMG_PATH" >&2
   exit 1
 fi
+
+RELEASE_DIR="$(mktemp -d "$ROOT_DIR/.build/release-assets.XXXXXXXX")"
+trap 'rm -rf "$RELEASE_DIR"' EXIT
+ln "$DMG_PATH" "$RELEASE_DIR/atst.dmg"
+DMG_PATH="$RELEASE_DIR/atst.dmg"
+FEED_PATH="$RELEASE_DIR/appcast.xml"
+DOWNLOAD_PREFIX="https://github.com/itaober/atst/releases/download/$VERSION/"
+if ! "$SPARKLE_BIN/generate_appcast" --account atst --maximum-deltas 0 \
+    --download-url-prefix "$DOWNLOAD_PREFIX" -o "$FEED_PATH" "$RELEASE_DIR" >/dev/null; then
+  echo "Sparkle could not generate the signed appcast" >&2
+  exit 1
+fi
+
+"$SPARKLE_BIN/sign_update" --account atst --verify "$FEED_PATH" >/dev/null
+test "$(xmllint --xpath 'string(/rss/channel/*[local-name()="bundleIdentifier"])' "$FEED_PATH")" = dev.local.atst
+test "$(xmllint --xpath 'string(/rss/channel/item/enclosure/@url)' "$FEED_PATH")" = "${DOWNLOAD_PREFIX}atst.dmg"
+test "$(xmllint --xpath 'string(/rss/channel/item/*[local-name()="version"])' "$FEED_PATH")" = "${VERSION#v}"
+DMG_SIGNATURE="$(xmllint --xpath 'string(/rss/channel/item/enclosure/@*[local-name()="edSignature"])' "$FEED_PATH")"
+"$SPARKLE_BIN/sign_update" --account atst --verify "$DMG_PATH" "$DMG_SIGNATURE" >/dev/null
 
 DMG_SHA="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
 echo "→ DMG SHA-256: $DMG_SHA"
@@ -122,7 +154,7 @@ git push origin "$VERSION"
 # Assemble bilingual release notes. Title is intentionally just the
 # version — descriptive subtitles live in CHANGELOG bullets, not in the
 # release header.
-NOTES_FILE="$(mktemp)"
+NOTES_FILE="$RELEASE_DIR/release-notes.md"
 cat > "$NOTES_FILE" <<EOF
 ## English
 
@@ -145,8 +177,6 @@ gh release create "$VERSION" \
   --repo itaober/atst \
   --title "$VERSION" \
   --notes-file "$NOTES_FILE" \
-  "$DMG_PATH"
-
-rm -f "$NOTES_FILE"
+  "$DMG_PATH" "$FEED_PATH"
 
 echo "✓ Released $VERSION → https://github.com/itaober/atst/releases/tag/$VERSION"
