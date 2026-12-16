@@ -17,11 +17,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="atst"
-BUILD_DIR="$ROOT_DIR/.build/release"
 APP_DIR="$ROOT_DIR/.build/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
+FRAMEWORK="$CONTENTS_DIR/Frameworks/Sparkle.framework"
+SPARKLE_SLICE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64"
+PUBLIC_KEY="${ATST_SPARKLE_PUBLIC_KEY:-}"
 
 # Version string for Info.plist. Strip a leading "v" if present so
 # CFBundleShortVersionString is the bare semver (Apple-conventional).
@@ -37,8 +39,14 @@ if [[ ! "${ATST_NOTARIZE:-0}" =~ ^[01]$ ]]; then
   exit 1
 fi
 
+if [[ -n "$PUBLIC_KEY" && ! "$PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+  echo "Invalid Sparkle Ed25519 public key" >&2
+  exit 1
+fi
+
 cd "$ROOT_DIR"
-swift build -c release
+swift build -c release -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
+BUILD_DIR="$(swift build -c release --show-bin-path)"
 swift Scripts/generate-icons.swift
 
 # Compress the iconset PNGs (lossy but visually identical at icon sizes)
@@ -56,7 +64,8 @@ else
 fi
 
 rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$CONTENTS_DIR/Frameworks"
+ditto "$SPARKLE_SLICE/Sparkle.framework" "$FRAMEWORK"
 cp "$BUILD_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 
@@ -85,17 +94,38 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>SUEnableAutomaticChecks</key>
+  <false/>
+  <key>SUAllowsAutomaticUpdates</key>
+  <false/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
+  <key>SURequireSignedFeed</key>
+  <true/>
+  <key>SUSignedFeedFailureExpirationInterval</key>
+  <real>0</real>
   <key>NSHumanReadableCopyright</key>
   <string>Copyright © 2026</string>
 </dict>
 </plist>
 PLIST
 
-if [[ "${ATST_NOTARIZE:-0}" == 1 ]]; then
-  /usr/bin/codesign --force --options runtime --timestamp --sign "Developer ID Application" "$APP_DIR"
-else
-  /usr/bin/codesign --force --sign - "$APP_DIR"
+if [[ -n "$PUBLIC_KEY" ]]; then
+  plutil -insert SUPublicEDKey -string "$PUBLIC_KEY" "$CONTENTS_DIR/Info.plist"
+  plutil -insert SUFeedURL -string 'https://github.com/itaober/atst/releases/latest/download/appcast.xml' "$CONTENTS_DIR/Info.plist"
 fi
-/usr/bin/codesign --verify --strict "$APP_DIR"
+
+SIGN_ARGS=(--force --sign -)
+if [[ "${ATST_NOTARIZE:-0}" == 1 ]]; then
+  SIGN_ARGS=(--force --sign "Developer ID Application" --timestamp --options runtime)
+fi
+HELPERS="$FRAMEWORK/Versions/Current"
+codesign "${SIGN_ARGS[@]}" --preserve-metadata=entitlements "$HELPERS/XPCServices/Downloader.xpc"
+codesign "${SIGN_ARGS[@]}" "$HELPERS/XPCServices/Installer.xpc"
+codesign "${SIGN_ARGS[@]}" "$HELPERS/Autoupdate"
+codesign "${SIGN_ARGS[@]}" "$HELPERS/Updater.app"
+codesign "${SIGN_ARGS[@]}" "$FRAMEWORK"
+codesign "${SIGN_ARGS[@]}" "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
 
 echo "$APP_DIR"
