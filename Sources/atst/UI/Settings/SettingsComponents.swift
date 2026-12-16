@@ -11,7 +11,7 @@ struct SettingsSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .padding(.leading, 4)
             VStack(spacing: 0) {
                 content()
@@ -47,13 +47,10 @@ struct SettingsToggleRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            Toggle("", isOn: $isOn)
+            Toggle(title, isOn: $isOn.saving(onChange))
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()
-                .onChange(of: isOn) { _ in
-                    onChange()
-                }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -80,7 +77,7 @@ struct SettingsNavRow: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -97,6 +94,9 @@ struct SettingsPermissionRow: View {
     let title: String
     let requirement: String
     let granted: Bool
+    let shortcut: String
+    let isRecording: Bool
+    var record: () -> Void
     var openSettings: () -> Void
 
     var body: some View {
@@ -118,6 +118,22 @@ struct SettingsPermissionRow: View {
                 }
             }
             Spacer(minLength: 4)
+            Button(action: record) {
+                HStack(spacing: 4) {
+                    Text(isRecording ? L.pick("Press keys…", "按下组合键…") : shortcut)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    Image(systemName: isRecording ? "record.circle" : "pencil")
+                        .font(.system(size: 10))
+                }
+                .foregroundStyle(isRecording ? Color.accentColor : Color.secondary)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L.pick("Change shortcut", "修改快捷键"))
+            .accessibilityLabel(L.pick("Shortcut for \(title)", "\(title)快捷键"))
+            .accessibilityValue(shortcut)
             Button(action: openSettings) {
                 Image(systemName: "gear")
                     .font(.system(size: 11, weight: .semibold))
@@ -126,6 +142,7 @@ struct SettingsPermissionRow: View {
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
             .help(L.pick("Open System Settings", "打开系统设置"))
+            .accessibilityLabel(L.pick("Manage \(title) permissions", "管理\(title)权限"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -145,10 +162,10 @@ struct SettingsTextRow: View {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField(placeholder, text: $text)
+            TextField(placeholder, text: $text.saving(onChange))
+                .accessibilityLabel(title)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
-                .onChange(of: text) { _ in onChange() }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -167,12 +184,25 @@ struct SettingsSecureRow: View {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
-            SecureField(placeholder, text: $text)
+            SecureField(placeholder, text: $text.saving(onChange))
+                .accessibilityLabel(title)
+                .privacySensitive()
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
-                .onChange(of: text) { _ in onChange() }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+}
+
+extension Binding {
+    func saving(_ save: @escaping () -> Void) -> Binding<Value> {
+        Binding(
+            get: { wrappedValue },
+            set: { value in
+                wrappedValue = value
+                save()
+            }
+        )
     }
 }

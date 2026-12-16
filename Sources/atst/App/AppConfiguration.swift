@@ -27,7 +27,7 @@ struct APIProviderEntry: Codable, Equatable, Identifiable {
 }
 
 struct AppConfiguration: Codable, Equatable {
-    // MARK: - Translation mode (NEW in P7)
+    // MARK: - Translation mode
     /// AI segment (top-level toggle). When off, the tooltip skips the AI
     /// section entirely — both segments may be on at the same time.
     var aiEnabled: Bool
@@ -35,13 +35,42 @@ struct AppConfiguration: Codable, Equatable {
     /// `apiProviders` runs in parallel and renders as a row above the AI
     /// section.
     var apiEnabled: Bool
-    /// Ordered list of built-in API providers + their enable state. UI
-    /// surfaces this as a draggable list in the API subpage.
     var apiProviders: [APIProviderEntry]
+    var compareProviders = false
 
     // MARK: - AI provider config
     var baseURL: String
-    var apiKey: String
+    var access = TranslationAccess()
+
+    var apiKey: String {
+        get {
+            guard let current = chatCompletionsURL?.absoluteString, current == access.aiEndpoint else { return "" }
+            return access.ai
+        }
+        set {
+            access.ai = newValue
+            access.aiEndpoint = newValue.isEmpty ? nil : chatCompletionsURL?.absoluteString
+        }
+    }
+
+    var azureKey: String {
+        get { access.azure }
+        set { access.azure = newValue }
+    }
+
+    var googleCloudKey: String {
+        get { access.googleCloud }
+        set { access.googleCloud = newValue }
+    }
+
+    var deepLKey: String {
+        get { access.deepL }
+        set { access.deepL = newValue }
+    }
+
+    var azureRegion = ""
+    var deepLPro = false
+    var glossary: [GlossaryEntry] = []
     var textModel: String
     var screenshotModel: String
     var targetLanguage: String
@@ -57,11 +86,6 @@ struct AppConfiguration: Codable, Equatable {
     var smartExplanationExpandedByDefault: Bool
 
     // MARK: - Screenshot
-    /// When on (default), screenshot translation runs macOS Vision OCR
-    /// first to extract text, then feeds the text through the regular
-    /// multi-provider pipeline (API rows + AI segment). When off, the
-    /// screenshot bytes are sent directly to the configured AI vision
-    /// model. We auto-fall-back to AI vision when OCR finds no text.
     var screenshotUseVisionOCR: Bool
     /// BCP-47 codes Vision should try when recognising. Order matters —
     /// Vision prefers earlier entries on ambiguity. Defaults to
@@ -89,7 +113,10 @@ struct AppConfiguration: Codable, Equatable {
 
     static let defaultAPIProviders: [APIProviderEntry] = [
         .init(kind: .google, enabled: true),
-        .init(kind: .microsoft, enabled: true)
+        .init(kind: .microsoft, enabled: false),
+        .init(kind: .azure, enabled: false),
+        .init(kind: .googleCloud, enabled: false),
+        .init(kind: .deepL, enabled: false)
     ]
 
     /// Default screenshot OCR languages — Simplified Chinese, English,
@@ -98,9 +125,6 @@ struct AppConfiguration: Codable, Equatable {
     static let defaultOCRLanguages: [String] = ["zh-Hans", "en-US", "ja-JP"]
 
     static let defaultConfig = AppConfiguration(
-        // AI is off by default — it requires the user to configure base URL /
-        // key / model. API translation works out of the box with the
-        // built-in Google + Microsoft adapters, so we ship it on.
         aiEnabled: false,
         apiEnabled: true,
         apiProviders: defaultAPIProviders,
@@ -110,8 +134,8 @@ struct AppConfiguration: Codable, Equatable {
         screenshotModel: "",
         targetLanguage: L.isChinese ? "简体中文" : "English",
         secondaryTargetLanguage: L.isChinese ? "English" : "简体中文",
-        systemPrompt: defaultSystemPrompt,
-        smartExplanationPrompt: defaultSmartExplanationPrompt,
+        systemPrompt: "",
+        smartExplanationPrompt: "",
         // 10s default — long enough for typical word/sentence translations
         // even on a slow LLM, short enough that users notice quickly when
         // the endpoint is unreachable.
@@ -165,8 +189,8 @@ struct AppConfiguration: Codable, Equatable {
         self.aiEnabled = aiEnabled
         self.apiEnabled = apiEnabled
         self.apiProviders = apiProviders
+        self.compareProviders = apiProviders.filter(\.enabled).count > 1
         self.baseURL = baseURL
-        self.apiKey = apiKey
         self.textModel = textModel
         self.screenshotModel = screenshotModel
         self.targetLanguage = targetLanguage
@@ -188,6 +212,17 @@ struct AppConfiguration: Codable, Equatable {
         self.ocrLanguages = ocrLanguages
         self.pinnedNoteFollowsAcrossSpaces = pinnedNoteFollowsAcrossSpaces
         self.launchAtLogin = launchAtLogin
+        self.apiKey = apiKey
+    }
+
+    // Credentials live only in the keychain, never in the defaults payload.
+    private enum CodingKeys: String, CodingKey {
+        case aiEnabled, apiEnabled, apiProviders, compareProviders, baseURL, textModel, screenshotModel
+        case targetLanguage, secondaryTargetLanguage, systemPrompt, smartExplanationPrompt
+        case timeoutSeconds, phoneticEnabled, smartExplanationEnabled, smartExplanationExpandedByDefault
+        case appearanceMode, uiLanguage, cacheEnabled, cacheTTLDays, cacheMaxEntries
+        case textHotKey, screenshotHotKey, screenshotUseVisionOCR, ocrLanguages
+        case pinnedNoteFollowsAcrossSpaces, launchAtLogin, azureRegion, deepLPro, glossary
     }
 
     init(from decoder: Decoder) throws {
@@ -196,25 +231,31 @@ struct AppConfiguration: Codable, Equatable {
 
         aiEnabled = try container.decodeIfPresent(Bool.self, forKey: .aiEnabled) ?? defaults.aiEnabled
         apiEnabled = try container.decodeIfPresent(Bool.self, forKey: .apiEnabled) ?? defaults.apiEnabled
-        apiProviders = try container.decodeIfPresent([APIProviderEntry].self, forKey: .apiProviders)
+        let savedProviders = try container.decodeIfPresent([APIProviderEntry].self, forKey: .apiProviders)
             ?? defaults.apiProviders
-        // Healing: make sure every known built-in provider has an entry.
-        // Older persisted configs (or future ones missing a newly-added
-        // built-in) get topped up with defaults rather than silently losing
-        // an option.
-        let knownIDs = Set(apiProviders.map(\.id))
-        for fallback in defaults.apiProviders where !knownIDs.contains(fallback.id) {
-            apiProviders.append(fallback)
+        var seen = Set<String>()
+        apiProviders = savedProviders.filter { entry in
+            defaults.apiProviders.contains(where: { $0.id == entry.id }) && seen.insert(entry.id).inserted
+        }
+        for provider in defaults.apiProviders where !seen.contains(provider.id) {
+            apiProviders.append(.init(id: provider.id, enabled: false))
         }
 
+        compareProviders = try container.decodeIfPresent(Bool.self, forKey: .compareProviders) ?? false
+        if apiProviders.filter(\.enabled).count > 1 { compareProviders = true }
         baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL) ?? defaults.baseURL
-        apiKey = try container.decodeIfPresent(String.self, forKey: .apiKey) ?? defaults.apiKey
+        azureRegion = try container.decodeIfPresent(String.self, forKey: .azureRegion) ?? ""
+        deepLPro = try container.decodeIfPresent(Bool.self, forKey: .deepLPro) ?? false
+        glossary = GlossaryEntry.normalized(try container.decodeIfPresent([GlossaryEntry].self, forKey: .glossary) ?? [])
         textModel = try container.decodeIfPresent(String.self, forKey: .textModel) ?? defaults.textModel
         screenshotModel = try container.decodeIfPresent(String.self, forKey: .screenshotModel) ?? defaults.screenshotModel
         targetLanguage = try container.decodeIfPresent(String.self, forKey: .targetLanguage) ?? defaults.targetLanguage
         secondaryTargetLanguage = try container.decodeIfPresent(String.self, forKey: .secondaryTargetLanguage) ?? defaults.secondaryTargetLanguage
+        if secondaryTargetLanguage == targetLanguage { secondaryTargetLanguage = "" }
         systemPrompt = try container.decodeIfPresent(String.self, forKey: .systemPrompt) ?? defaults.systemPrompt
         smartExplanationPrompt = try container.decodeIfPresent(String.self, forKey: .smartExplanationPrompt) ?? defaults.smartExplanationPrompt
+        if systemPrompt == previousSystemPrompt { systemPrompt = "" }
+        if smartExplanationPrompt == previousSmartExplanationPrompt { smartExplanationPrompt = "" }
         timeoutSeconds = try container.decodeIfPresent(Double.self, forKey: .timeoutSeconds) ?? defaults.timeoutSeconds
         phoneticEnabled = try container.decodeIfPresent(Bool.self, forKey: .phoneticEnabled) ?? defaults.phoneticEnabled
         smartExplanationEnabled = try container.decodeIfPresent(Bool.self, forKey: .smartExplanationEnabled) ?? defaults.smartExplanationEnabled
@@ -235,37 +276,78 @@ struct AppConfiguration: Codable, Equatable {
         }
         pinnedNoteFollowsAcrossSpaces = try container.decodeIfPresent(Bool.self, forKey: .pinnedNoteFollowsAcrossSpaces) ?? defaults.pinnedNoteFollowsAcrossSpaces
         launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
+        clampLimits()
+    }
+
+    mutating func clampLimits() {
+        timeoutSeconds = max(1, min(timeoutSeconds, 300))
+        cacheTTLDays = max(1, min(cacheTTLDays, 365))
+        cacheMaxEntries = max(100, min(cacheMaxEntries, 50_000))
+    }
+
+    mutating func setComparison(_ enabled: Bool) {
+        compareProviders = enabled
+        if !enabled, let first = apiProviders.first(where: \.enabled)?.kind {
+            setProvider(first, enabled: true)
+        }
+    }
+
+    mutating func setProvider(_ kind: TranslationProviderID, enabled: Bool) {
+        guard let index = apiProviders.firstIndex(where: { $0.kind == kind }) else { return }
+        if enabled && !compareProviders {
+            for other in apiProviders.indices where other != index {
+                apiProviders[other].enabled = false
+            }
+        }
+        apiProviders[index].enabled = enabled
     }
 
     var chatCompletionsURL: URL? {
-        let trimmed = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if trimmed.hasSuffix("/chat/completions") {
-            return URL(string: trimmed)
-        }
-        return URL(string: "\(trimmed)/chat/completions")
+        OpenAICompatibleClient.endpoint(for: baseURL)
     }
 
-    static func load() -> AppConfiguration {
-        var config = loadSavedConfig() ?? defaultConfig
+    var sampleText: String {
+        let intoEnglish = LanguageCode.bcp47(from: targetLanguage) == "en"
+        if smartExplanationEnabled || phoneticEnabled { return intoEnglish ? "银行" : "bank" }
+        return intoEnglish ? "请重新打开应用。" : "Please reopen the app."
+    }
 
-        let environment = ProcessInfo.processInfo.environment
-        if let value = environment["ATST_AI_BASE_URL"], !value.isEmpty {
-            config.baseURL = value
-        }
-        if let value = environment["ATST_API_KEY"], !value.isEmpty {
-            config.apiKey = value
-        }
-        if let value = environment["ATST_TEXT_MODEL"], !value.isEmpty {
-            config.textModel = value
-        }
-        if let value = environment["ATST_SCREENSHOT_MODEL"], !value.isEmpty {
-            config.screenshotModel = value
-        }
-        if let value = environment["ATST_TARGET_LANGUAGE"], !value.isEmpty {
-            config.targetLanguage = value
-        }
+    var effectiveSystemPrompt: String {
+        let preference = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return preference.isEmpty ? TranslationDefaults.systemPrompt : preference
+    }
 
-        return config
+    var effectiveSmartExplanationPrompt: String {
+        let preference = smartExplanationPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return preference.isEmpty ? TranslationDefaults.smartExplanationPrompt : preference
+    }
+
+    var resettingPreferences: AppConfiguration {
+        var defaults = AppConfiguration.defaultConfig
+        defaults.access = access
+        defaults.baseURL = baseURL
+        defaults.textModel = textModel
+        defaults.screenshotModel = screenshotModel
+        defaults.azureRegion = azureRegion
+        defaults.deepLPro = deepLPro
+        defaults.glossary = glossary
+        return defaults
+    }
+
+    mutating func selectLanguage(_ language: String, reverse: Bool) {
+        if reverse {
+            guard language != targetLanguage else { return }
+            secondaryTargetLanguage = language
+        } else {
+            if language == secondaryTargetLanguage {
+                secondaryTargetLanguage = targetLanguage
+            }
+            targetLanguage = language
+        }
+    }
+
+    var conflictingShortcuts: Bool {
+        textHotKey.keyCode == screenshotHotKey.keyCode && textHotKey.modifiers == screenshotHotKey.modifiers
     }
 
     /// Subset of `apiProviders` that's currently enabled AND maps to a
@@ -277,16 +359,9 @@ struct AppConfiguration: Codable, Equatable {
             return kind
         }
     }
-
-    private static func loadSavedConfig() -> AppConfiguration? {
-        guard let data = UserDefaults.standard.data(forKey: storageKey) else {
-            return nil
-        }
-        return try? JSONDecoder().decode(AppConfiguration.self, from: data)
-    }
 }
 
-private let defaultSystemPrompt = """
+private let previousSystemPrompt = """
 You are atst (a-i-text-select-translate). Translate the user's input into the target language.
 
 Translation rules:
@@ -297,7 +372,7 @@ Translation rules:
 - No greetings, prefaces, or self-commentary in your output.
 """
 
-private let defaultSmartExplanationPrompt = """
+private let previousSmartExplanationPrompt = """
 When the input is a word, short phrase, term, or abbreviation, emit a dictionary-style entry:
 - Bold the original term; include the IPA in slashes if you are confident about pronunciation.
 - List 1–4 senses, each labelled with part of speech and a short English example sentence with its translation into the target language.

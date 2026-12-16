@@ -1,38 +1,36 @@
 import AppKit
 import SwiftUI
 
-private enum SettingsRoute: Hashable {
-    case aiPage
-    case apiPage
-    case translationPrompts
-}
-
-/// Top-level settings shell. The root page is now the "General" / common
-/// configuration page (target language, hotkeys, cache, stats, permissions,
-/// appearance) plus nav rows into the AI and API subpages. Each subpage is
-/// rendered inline by route-switching the body — keeps the panel's NSPanel
-/// the same width across navigation.
 struct MenuBarSettingsView: View {
     @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var updateChecker: UpdateChecker
-    @ObservedObject var cache: TranslationCache = .shared
-    @ObservedObject var stats: TranslationStats = .shared
+    @ObservedObject var cache: TranslationCache
+    @ObservedObject var stats: TranslationStats
+    var onInput: (String) -> Void
     var onQuit: () -> Void
 
     @State private var draft: AppConfiguration
     @State private var saveError: String?
     @State private var saveDebounceTask: Task<Void, Never>?
     @State private var routeStack: [SettingsRoute] = []
+    @State private var confirmReset = false
+    @State private var glossaryID = UUID()
 
     private let panelWidth: CGFloat = 360
 
     init(
         settingsStore: SettingsStore,
         updateChecker: UpdateChecker,
+        cache: TranslationCache? = nil,
+        stats: TranslationStats? = nil,
+        onInput: @escaping (String) -> Void = { _ in },
         onQuit: @escaping () -> Void
     ) {
         self.settingsStore = settingsStore
         self.updateChecker = updateChecker
+        self.cache = cache ?? .shared
+        self.stats = stats ?? .shared
+        self.onInput = onInput
         self.onQuit = onQuit
         _draft = State(initialValue: settingsStore.configuration)
     }
@@ -41,31 +39,8 @@ struct MenuBarSettingsView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            Group {
-                switch currentRoute {
-                case .none:
-                    SettingsGeneralPage(
-                        draft: $draft,
-                        cache: cache,
-                        stats: stats,
-                        save: save,
-                        debouncedSave: debouncedSave,
-                        openAIPage: { routeStack.append(.aiPage) },
-                        openAPIPage: { routeStack.append(.apiPage) }
-                    )
-                case .aiPage:
-                    SettingsAIPage(
-                        draft: $draft,
-                        save: save,
-                        debouncedSave: debouncedSave,
-                        openPromptsPage: { routeStack.append(.translationPrompts) }
-                    )
-                case .apiPage:
-                    SettingsAPIPage(draft: $draft, save: save)
-                case .translationPrompts:
-                    SettingsPromptsPage(draft: $draft, save: save)
-                }
-            }
+            page
+                .disabled(settingsStore.loadError != nil)
             Divider()
             footer
         }
@@ -80,8 +55,60 @@ struct MenuBarSettingsView: View {
             fallbackMaterial: .menu,
             border: .none
         ))
-        .onReceive(settingsStore.$configuration) { configuration in
-            draft = configuration
+        .onChange(of: settingsStore.configuration) { _, configuration in draft = configuration }
+        .onChange(of: settingsStore.requestedPage, initial: true) { _, destination in
+            guard let destination else { return }
+            if destination == .glossary { glossaryID = UUID() }
+            routeStack = destination == .general ? [] : [destination]
+            settingsStore.requestedPage = nil
+        }
+        .onReceive(settingsStore.didClosePanel) { flushPendingSave() }
+        .onDisappear { flushPendingSave() }
+        .alert(L.pick("Reset all settings?", "重置全部设置？"), isPresented: $confirmReset) {
+            Button(L.pick("Reset", "重置"), role: .destructive) {
+                draft = draft.resettingPreferences
+                save()
+            }
+            Button(L.pick("Cancel", "取消"), role: .cancel) {}
+        } message: {
+            Text(L.pick(
+                "Your service addresses, credentials, models and glossary will be kept. Shortcuts, translation preferences and other settings will reset.",
+                "保留服务地址、访问凭据、模型和术语表。快捷键、翻译偏好等将恢复默认值。"
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch currentRoute {
+        case .none, .general:
+            SettingsGeneralPage(
+                draft: $draft,
+                settingsStore: settingsStore,
+                cache: cache,
+                stats: stats,
+                save: save,
+                debouncedSave: debouncedSave,
+                onInput: onInput,
+                openAIPage: { routeStack.append(.ai) },
+                openAPIPage: { routeStack.append(.online) },
+                openGlossary: { routeStack.append(.glossary) }
+            )
+        case .ai:
+            SettingsAIPage(
+                draft: $draft,
+                settingsStore: settingsStore,
+                save: save,
+                debouncedSave: debouncedSave,
+                openPromptsPage: { routeStack.append(.translationPrompts) }
+            )
+        case .online:
+            SettingsAPIPage(draft: $draft, save: save, debouncedSave: debouncedSave)
+        case .translationPrompts:
+            SettingsPromptsPage(draft: $draft, settingsStore: settingsStore, save: save, debouncedSave: debouncedSave)
+        case .glossary:
+            GlossaryPage(draft: $draft, save: save, initialEntry: $settingsStore.pendingTerm)
+                .id(glossaryID)
         }
     }
 
@@ -93,6 +120,7 @@ struct MenuBarSettingsView: View {
         HStack(spacing: 8) {
             if !routeStack.isEmpty {
                 Button {
+                    flushPendingSave()
                     _ = routeStack.popLast()
                 } label: {
                     Image(systemName: "chevron.left")
@@ -126,7 +154,10 @@ struct MenuBarSettingsView: View {
             }
 
             if routeStack.isEmpty {
-                Button(action: onQuit) {
+                Button {
+                    flushPendingSave()
+                    onQuit()
+                } label: {
                     Image(systemName: "power")
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 22, height: 22)
@@ -204,86 +235,78 @@ struct MenuBarSettingsView: View {
 
     private var headerTitle: String {
         switch currentRoute {
-        case .none: return Branding.appName
-        case .aiPage: return L.pick("AI Translation", "AI 翻译")
-        case .apiPage: return L.pick("API Translation", "API 翻译")
-        case .translationPrompts: return L.pick("Translation Prompts", "翻译提示词")
+        case .none, .general: return Branding.appName
+        case .ai: return L.pick("AI Translation", "AI 翻译")
+        case .online: return L.pick("Online Translation", "在线翻译")
+        case .glossary: return L.pick("Glossary", "术语表")
+        case .translationPrompts: return L.pick("Translation Preferences", "翻译偏好")
         }
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
-            if let saveError {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                Text(saveError)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            } else if let lastSavedAt = settingsStore.lastSavedAt {
-                Text(L.pick(
-                    "Last saved \(Self.lastSavedFormatter.string(from: lastSavedAt))",
-                    "最后保存于 \(Self.lastSavedFormatter.string(from: lastSavedAt))"
-                ))
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+            if let message = settingsStore.loadError?.errorDescription ?? saveError {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(message).lineLimit(2)
+                Spacer()
+                Button(L.pick("Retry", "重试")) {
+                    if settingsStore.loadError != nil {
+                        settingsStore.reload()
+                    } else {
+                        save()
+                    }
+                }
             } else {
-                Text(L.pick("Not saved yet", "尚未保存"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                Text(saveStatus)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if routeStack.isEmpty {
+                    Button(L.pick("Reset all settings", "重置全部设置")) { confirmReset = true }
+                }
             }
-            Spacer()
-            Button(L.pick("Reset", "恢复默认")) {
-                resetToDefaults()
-            }
-            .controlSize(.small)
-            .help(L.pick(
-                "Reset every setting except the AI endpoint, key and models",
-                "恢复全部默认设置；保留 AI 接口地址、Key 和模型"
-            ))
         }
+        .font(.system(size: 11))
+        .controlSize(.small)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
     }
 
-    private static let lastSavedFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f
-    }()
-
-    // MARK: - Save (auto)
+    private var saveStatus: String {
+        if saveDebounceTask != nil { return L.pick("Saving…", "正在保存…") }
+        if currentRoute == .glossary {
+            return L.pick("Add or update to save a term", "点击「添加」或「更新译法」保存")
+        }
+        if !settingsStore.overrides.isEmpty {
+            return L.pick("Launch overrides are temporary", "启动时指定的选项仅本次生效")
+        }
+        if let timestamp = settingsStore.lastSavedAt {
+            let time = timestamp.formatted(date: .omitted, time: .standard)
+            return L.pick("Saved at \(time)", "已保存 · \(time)")
+        }
+        return L.pick("Changes save automatically", "更改自动保存")
+    }
 
     private func save() {
+        saveDebounceTask?.cancel()
+        saveDebounceTask = nil
         do {
             try settingsStore.save(draft)
+            draft = settingsStore.configuration
             saveError = nil
         } catch {
-            saveError = error.localizedDescription
+            saveError = (error as? SettingsError)?.errorDescription ?? L.pick("Unable to save settings", "设置保存失败")
         }
+    }
+
+    private func flushPendingSave() {
+        if saveDebounceTask != nil { save() }
     }
 
     private func debouncedSave() {
         saveDebounceTask?.cancel()
         saveDebounceTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            if !Task.isCancelled {
-                save()
-            }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { save() }
         }
-    }
-
-    /// Everything back to defaults except the AI endpoint (URL, key, models)
-    /// — re-typing those is the one thing a reset must never cost the user.
-    private func resetToDefaults() {
-        var defaults = AppConfiguration.defaultConfig
-        defaults.baseURL = draft.baseURL
-        defaults.apiKey = draft.apiKey
-        defaults.textModel = draft.textModel
-        defaults.screenshotModel = draft.screenshotModel
-        draft = defaults
-        save()
     }
 }

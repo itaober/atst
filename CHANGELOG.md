@@ -8,6 +8,20 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 (no changes yet)
 
+## v0.5.0
+
+- Preserve supported clipboard formats when reading a selection and open the editor if the clipboard cannot be restored safely.
+- Recognise single characters on your Mac, copy or edit the original lines, and confirm the destination before sending any screenshot to AI.
+- Open the editor from the menu bar, correct source text, change the target for one request, and retry just the service that failed.
+- Keep pinned notes up to date until their own translation finishes. Long results scroll and stale requests no longer replace newer input.
+- Add a personal glossary with undo. Exact matches stay on your Mac. AI receives only the relevant entries for a sentence.
+- Add optional Azure Translator, Google Cloud Translation and DeepL services. New installations start with Google only. Upgrades preserve existing choices.
+- Preserve blank lines in long text and pause a service for one minute after three consecutive failures.
+- Separate translation preferences from formatting rules, add a sample model test, and reject incomplete AI replies before caching.
+- Distinguish case, service address, model and prompt in the cache. Clear cached results and daily counts independently.
+- Move service credentials into macOS Keychain and remove translation content from diagnostic logs.
+- Clarify permissions, shortcut conflicts and reset actions. Verify the signed application inside the disk image before publishing.
+
 ## v0.4.0
 
 - **Line breaks survive translation** — the AI prompt now demands the source's line / paragraph structure, Microsoft translates line by line like Google, and screenshot OCR merges soft-wrapped lines inside a paragraph so line-by-line translators see whole sentences

@@ -1,21 +1,63 @@
 import SwiftUI
 
-/// "API translation" subpage. Lists the built-in providers (Google,
-/// Microsoft) as toggle rows, with a placeholder for the future "+
-/// Custom provider" v2 feature. Re-ordering is per-row only for now — users
-/// can disable a provider but the visual order in the tooltip mirrors the
-/// list order here.
+extension APIProviderEntry {
+    var settingsName: String {
+        switch kind {
+        case .google: return "Google"
+        case .microsoft: return "Microsoft"
+        case .azure: return "Azure Translator"
+        case .googleCloud: return "Google Cloud"
+        case .deepL: return "DeepL"
+        case .ai, .glossary, .none: return id
+        }
+    }
+}
+
 struct SettingsAPIPage: View {
     @Binding var draft: AppConfiguration
     var save: () -> Void
+    var debouncedSave: () -> Void
+    @State private var expanded: TranslationProviderID?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                statusSection
-                providersSection
-                customSection
-                noticeSection
+                SettingsSection(title: L.pick("Online translation", "在线翻译")) {
+                    SettingsToggleRow(
+                        title: L.pick("Enable online translation", "启用在线翻译"),
+                        subtitle: L.pick("Selected services receive the same text.", "文字会发给所有勾选的服务"),
+                        isOn: $draft.apiEnabled,
+                        onChange: save
+                    )
+                    Divider().padding(.horizontal, 10)
+                    SettingsToggleRow(
+                        title: L.pick("Compare translations", "多源对照"),
+                        subtitle: L.pick("Turn off to keep only the first selected service.", "关闭后只保留勾选的第一个服务"),
+                        isOn: Binding(get: { draft.compareProviders }, set: { draft.setComparison($0) }),
+                        onChange: save
+                    )
+                }
+                SettingsSection(title: draft.compareProviders
+                    ? L.pick("Choose one or more services", "选择翻译源，可多选")
+                    : L.pick("Choose one service", "选择翻译源，单选")) {
+                    ForEach(Array(draft.apiProviders.enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { Divider().padding(.horizontal, 10) }
+                        providerRow(index, entry)
+                    }
+                }
+                if draft.apiEnabled && draft.enabledAPIProviderKinds.isEmpty {
+                    Text(L.pick("Choose at least one service to translate online.", "请至少选择一个在线服务"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                }
+                Text(L.pick(
+                    "Google and Microsoft use unofficial services that may stop working. Other services use your own account and may incur charges.",
+                    "Google 和 Microsoft 使用非官方接口，可能暂时不可用。其他服务需要自备账号，可能收费。"
+                ))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -23,52 +65,34 @@ struct SettingsAPIPage: View {
         .frame(maxHeight: 500)
     }
 
-    private var statusSection: some View {
-        SettingsSection(title: L.pick("Status", "状态")) {
-            SettingsToggleRow(
-                title: L.pick("Enable API translation", "启用 API 翻译"),
-                subtitle: L.pick(
-                    "Run enabled providers in parallel and show their results above the AI section.",
-                    "并行调用启用的 provider，结果显示在 AI 段上方。"
-                ),
-                isOn: $draft.apiEnabled,
-                onChange: save
-            )
-        }
-    }
-
-    private var providersSection: some View {
-        SettingsSection(title: L.pick("Built-in providers", "内置 provider")) {
-            ForEach(Array(draft.apiProviders.enumerated()), id: \.element.id) { index, entry in
-                providerRow(index: index, entry: entry)
-                if index < draft.apiProviders.count - 1 {
-                    Divider().padding(.horizontal, 10)
+    @ViewBuilder
+    private func providerRow(_ index: Int, _ entry: APIProviderEntry) -> some View {
+        let key = keyBinding(for: entry.kind)
+        let needsSetup = key?.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+        let isExpanded = expanded == entry.kind && key != nil
+        HStack(spacing: 8) {
+            if key != nil {
+                Button {
+                    expanded = isExpanded ? nil : entry.kind
+                } label: {
+                    providerLabel(entry, needsSetup: needsSetup, expanded: isExpanded)
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint(L.pick("Configure", "配置"))
+            } else {
+                providerLabel(entry)
             }
-        }
-    }
-
-    private func providerRow(index: Int, entry: APIProviderEntry) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(displayName(for: entry))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text(subtitle(for: entry))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            // Up / Down buttons reorder the array directly. The tooltip
-            // renders providers in this exact order, so moving Microsoft
-            // above Google here flips the same vertical order in the
-            // live result panel. Disabled at the array ends so users
-            // don't see them flash as no-ops.
-            reorderControls(index: index)
-            Toggle("", isOn: Binding(
-                get: { draft.apiProviders[index].enabled },
-                set: { newValue in
-                    draft.apiProviders[index].enabled = newValue
+            reorderButton(index, offset: -1)
+            reorderButton(index, offset: 1)
+            Toggle(entry.settingsName, isOn: Binding(
+                get: { entry.enabled },
+                set: { enabled in
+                    if enabled && needsSetup {
+                        expanded = entry.kind
+                        return
+                    }
+                    guard let kind = entry.kind else { return }
+                    draft.setProvider(kind, enabled: enabled)
                     save()
                 }
             ))
@@ -76,119 +100,106 @@ struct SettingsAPIPage: View {
             .controlSize(.mini)
             .labelsHidden()
             .disabled(!draft.apiEnabled)
-            .opacity(draft.apiEnabled ? 1 : 0.4)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-    }
-
-    private func reorderControls(index: Int) -> some View {
-        HStack(spacing: 0) {
-            Button {
-                moveProvider(from: index, to: index - 1)
-            } label: {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 9, weight: .semibold))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.tertiary)
-            .disabled(index == 0 || !draft.apiEnabled)
-            .help(L.pick("Move up", "上移"))
-
-            Button {
-                moveProvider(from: index, to: index + 1)
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.tertiary)
-            .disabled(index == draft.apiProviders.count - 1 || !draft.apiEnabled)
-            .help(L.pick("Move down", "下移"))
-        }
-        .opacity(draft.apiEnabled ? 1 : 0.4)
-    }
-
-    private func moveProvider(from source: Int, to dest: Int) {
-        guard source >= 0, source < draft.apiProviders.count,
-              dest >= 0, dest < draft.apiProviders.count else { return }
-        let item = draft.apiProviders.remove(at: source)
-        draft.apiProviders.insert(item, at: dest)
-        save()
-    }
-
-    private func displayName(for entry: APIProviderEntry) -> String {
-        switch entry.kind {
-        case .google: return "Google"
-        case .microsoft: return "Microsoft"
-        case .ai, .none: return entry.id
+        if let key, isExpanded {
+            DetailsFields(kind: entry.kind, key: key, draft: $draft, save: save, debouncedSave: debouncedSave)
         }
     }
 
-    private func subtitle(for entry: APIProviderEntry) -> String {
-        switch entry.kind {
-        case .google:
-            return L.pick(
-                "Unofficial public endpoint · fast, no key",
-                "非官方公开接口 · 速度快，无需 Key"
-            )
-        case .microsoft:
-            return L.pick(
-                "Unofficial Edge endpoint · auto JWT auth",
-                "非官方 Edge 接口 · 自动鉴权"
-            )
-        case .ai, .none:
-            return ""
+    private func keyBinding(for kind: TranslationProviderID?) -> Binding<String>? {
+        switch kind {
+        case .azure: return $draft.azureKey
+        case .googleCloud: return $draft.googleCloudKey
+        case .deepL: return $draft.deepLKey
+        case .google, .microsoft, .ai, .glossary, .none: return nil
         }
     }
 
-    private var customSection: some View {
-        SettingsSection(title: L.pick("Custom providers (coming soon)", "自定义 provider（即将支持）")) {
-            HStack(spacing: 10) {
-                Image(systemName: "plus.app")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L.pick("Add custom HTTP provider", "添加自定义 HTTP provider"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text(L.pick(
-                        "Bring your own DeepL / Lingva / Libretranslate (v2)",
-                        "v2 支持自填 DeepL / Lingva / Libretranslate"
-                    ))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+    private func providerLabel(_ entry: APIProviderEntry, needsSetup: Bool = false, expanded: Bool? = nil) -> some View {
+        HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.settingsName)
+                    .font(.system(size: 12, weight: .medium))
+                Group {
+                    if expanded == nil {
+                        Text(L.pick("Experimental · no account needed", "实验性 · 无需注册"))
+                    } else {
+                        Text(needsSetup ? L.pick("Set up before enabling", "先配置，再启用") : L.pick("Configured · edit", "已配置 · 可修改"))
+                    }
                 }
-                Spacer()
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .opacity(0.55)
+            if let expanded {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
         }
+        .contentShape(Rectangle())
     }
 
-    private var noticeSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                Text(L.pick("About these endpoints", "关于这些接口"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            Text(L.pick(
-                "Both Google and Microsoft adapters use unofficial public endpoints. They may be rate-limited or blocked at any time. Your selection text is sent to the respective service.",
-                "Google 与 Microsoft 都使用非官方公开接口，随时可能限流或不可用。选区文本会被发送到对应服务方。"
-            ))
-            .font(.system(size: 10))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    private func reorderButton(_ index: Int, offset: Int) -> some View {
+        let destination = index + offset
+        let label = offset < 0 ? L.pick("Move up", "上移") : L.pick("Move down", "下移")
+        return Button {
+            guard draft.apiProviders.indices.contains(index), draft.apiProviders.indices.contains(destination) else { return }
+            draft.apiProviders.swapAt(index, destination)
+            save()
+        } label: {
+            Image(systemName: offset < 0 ? "chevron.up" : "chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 18, height: 20)
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 4)
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .disabled(!draft.apiProviders.indices.contains(destination))
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private struct DetailsFields: View {
+        let kind: TranslationProviderID?
+        @Binding var key: String
+        @Binding var draft: AppConfiguration
+        let save: () -> Void
+        let debouncedSave: () -> Void
+
+        var body: some View {
+            VStack(spacing: 0) {
+                if kind == .azure {
+                    SettingsTextRow(
+                        title: L.pick("Resource region", "资源区域"),
+                        text: $draft.azureRegion,
+                        placeholder: L.pick("Leave blank for global", "全球资源可留空"),
+                        onChange: debouncedSave
+                    )
+                }
+                if kind == .deepL {
+                    SettingsToggleRow(
+                        title: L.pick("Use Pro endpoint", "使用 Pro 地址"),
+                        subtitle: draft.deepLPro ? "api.deepl.com" : "api-free.deepl.com",
+                        isOn: $draft.deepLPro,
+                        onChange: save
+                    )
+                }
+                SettingsSecureRow(
+                    title: L.pick("API key · saved in Keychain", "访问密钥 · 保存到钥匙串"),
+                    text: $key,
+                    placeholder: L.pick("Required to enable this service", "填好后可开启此服务"),
+                    onChange: {
+                        if let kind, key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            draft.setProvider(kind, enabled: false)
+                        }
+                        debouncedSave()
+                    }
+                )
+            }
+            .padding(.bottom, 6)
+        }
     }
 }

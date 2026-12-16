@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Copy button
-
-/// Copy-to-pasteboard icon button with a 1.2s "copied" checkmark. Owns
-/// its own feedback state so every row that needs one doesn't re-implement
-/// the timer.
 struct CopyButton: View {
     let text: String
     var tooltip: String = L.pick("Copy this", "复制这一条")
@@ -32,25 +27,20 @@ struct CopyButton: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(copied ? Color.green : .secondary)
+        .accessibilityLabel(tooltip)
         .help(copied ? L.pick("Copied", "已复制") : tooltip)
+        .onChange(of: text) { _, _ in
+            resetTask?.cancel()
+            copied = false
+        }
     }
 }
 
-// MARK: - API segment rows
-
-/// Stacked API provider rows rendered above the AI block. Shared by the
-/// live tooltip and pinned notes; `isSnapshot` swaps the in-flight
-/// spinner for a static "(no result)" since a frozen note can't update.
 struct APISegmentsBlock: View {
     let segments: [ProviderSegment]
-    var isSnapshot = false
-    /// Handler for the "Disable" button on a collapsed failure row. nil
-    /// (pinned notes) hides the button.
+    var onRetry: ((TranslationProviderID) -> Void)? = nil
     var onDisable: ((TranslationProviderID) -> Void)? = nil
 
-    /// A provider that has failed this many times in a row stops rendering
-    /// its full error and collapses to one line with a Disable button.
-    static let collapseAfterFailures = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -58,7 +48,7 @@ struct APISegmentsBlock: View {
                 APISegmentRow(
                     title: row.title,
                     segment: row.segment,
-                    isSnapshot: isSnapshot,
+                    onRetry: onRetry,
                     onDisable: onDisable
                 )
             }
@@ -71,10 +61,6 @@ struct APISegmentsBlock: View {
         var segment: ProviderSegment
     }
 
-    /// Providers that returned the same text collapse into one row titled
-    /// "Google · Microsoft" — two identical lines told the user nothing and
-    /// cost a row of tooltip height. Only successes merge; pending and
-    /// failed segments always keep their own row.
     private var mergedRows: [Row] {
         var rows: [Row] = []
         var rowIndexByResult: [String: Int] = [:]
@@ -97,17 +83,14 @@ struct APISegmentsBlock: View {
 private struct APISegmentRow: View {
     let title: String
     let segment: ProviderSegment
-    let isSnapshot: Bool
+    let onRetry: ((TranslationProviderID) -> Void)?
     let onDisable: ((TranslationProviderID) -> Void)?
 
     var body: some View {
-        // Provider name sits as a small label *above* the translation row(s).
-        // The translation row owns the trailing copy button so the icon
-        // aligns with the text it copies — not with the label up top.
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             content
         }
         .padding(.vertical, 2)
@@ -127,7 +110,7 @@ private struct APISegmentRow: View {
         case .success(let output, _, _, _):
             successRows(output)
         case .failure(let error):
-            if segment.consecutiveFailures >= APISegmentsBlock.collapseAfterFailures {
+            if segment.consecutiveFailures >= ProviderFailures.limit {
                 collapsedFailureRow(error)
             } else {
                 HStack(alignment: .top, spacing: 7) {
@@ -137,28 +120,23 @@ private struct APISegmentRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .help(error.message ?? error.title)
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.red.opacity(0.8))
-                        .frame(width: 20, height: 20)
+                    retry
                 }
             }
         }
     }
 
-    /// One quiet line instead of a red error on every translation once a
-    /// provider is clearly down (blocked network, dead endpoint). The last
-    /// error stays reachable via the tooltip.
     private func collapsedFailureRow(_ error: DisplayError) -> some View {
         HStack(spacing: 7) {
             Text(L.pick(
-                "Failed \(segment.consecutiveFailures) times in a row",
-                "连续失败 \(segment.consecutiveFailures) 次"
+                "Paused after \(segment.consecutiveFailures) failures",
+                "连续失败 \(segment.consecutiveFailures) 次，已暂停"
             ))
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .help(error.message ?? error.title)
             Spacer(minLength: 4)
+            retry
             if let onDisable {
                 Button(L.pick("Disable", "停用")) { onDisable(segment.id) }
                     .controlSize(.mini)
@@ -168,36 +146,38 @@ private struct APISegmentRow: View {
     }
 
     @ViewBuilder
-    private var pendingRow: some View {
-        if isSnapshot {
-            Text(L.pick("(no result)", "（无结果）"))
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
-        } else {
-            HStack {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.7)
-                    .frame(height: 14)
-                Spacer()
-            }
+    private var retry: some View {
+        if let onRetry {
+            Button(L.pick("Retry", "重试")) { onRetry(segment.id) }
+                .controlSize(.small)
+                .help(L.pick("Retry only this service", "仅重试这一项"))
         }
     }
 
-    /// Render successful output as one or more rows. Current built-in
-    /// providers (Google, Microsoft) always return a single string per
-    /// request, but the multi-row path is here for any future provider
-    /// that might return several meanings — that case should look identical
-    /// to the AI multi-meaning section.
-    @ViewBuilder
+    private var pendingRow: some View {
+        HStack {
+            ProgressView().controlSize(.small).scaleEffect(0.7).frame(height: 14)
+            Spacer()
+        }
+    }
+
     private func successRows(_ output: TranslationOutput) -> some View {
-        let items = output.items.isEmpty ? [output.result] : output.items
-        if items.count <= 1 {
-            translationRow(text: items[0], showBullet: false)
+        TranslationItems(output: output, fontSize: 13)
+    }
+}
+
+struct TranslationItems: View {
+    let output: TranslationOutput
+    var fontSize: CGFloat = 14
+
+    @ViewBuilder
+    var body: some View {
+        if output.items.isEmpty {
+            ProgressView().controlSize(.small)
         } else {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    translationRow(text: item, showBullet: true)
+                ForEach(Array(output.items.enumerated()), id: \.offset) { _, item in
+                    translationRow(text: item, showBullet: output.items.count > 1)
                 }
             }
         }
@@ -207,11 +187,11 @@ private struct APISegmentRow: View {
         HStack(alignment: .top, spacing: 7) {
             if showBullet {
                 Text("•")
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: fontSize, weight: .regular))
                     .foregroundStyle(.secondary)
             }
             Text(text)
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: fontSize, weight: .regular))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

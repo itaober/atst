@@ -13,12 +13,15 @@ private enum ShortcutTarget: Equatable {
 /// recording and permission-polling state so the shell stays a thin router.
 struct SettingsGeneralPage: View {
     @Binding var draft: AppConfiguration
+    @ObservedObject var settingsStore: SettingsStore
     @ObservedObject var cache: TranslationCache
     @ObservedObject var stats: TranslationStats
     var save: () -> Void
     var debouncedSave: () -> Void
+    var onInput: (String) -> Void
     var openAIPage: () -> Void
     var openAPIPage: () -> Void
+    var openGlossary: () -> Void
 
     @State private var accessibilityTrusted = PermissionChecker.isAccessibilityTrusted
     @State private var screenRecordingTrusted = PermissionChecker.isScreenRecordingTrusted
@@ -29,15 +32,15 @@ struct SettingsGeneralPage: View {
     @State private var secureInputActive = IsSecureEventInputEnabled()
     @State private var recordingTarget: ShortcutTarget?
     @State private var shortcutMonitor: Any?
+    @State private var shortcutError: String?
     @State private var permissionPollTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 permissionsSection
-                generalSection
                 translatorNavSection
-                hotkeysSection
+                generalSection
                 screenshotSection
                 cacheSection
                 SettingsStatsSection(cache: cache, stats: stats)
@@ -45,16 +48,20 @@ struct SettingsGeneralPage: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
         }
-        .frame(maxHeight: 540)
-        .onAppear {
-            refreshPermissionStatus()
-            startPermissionPolling()
+        .frame(maxHeight: 500)
+        .onAppear { startPermissionPolling() }
+        .onReceive(settingsStore.didOpenPanel) { startPermissionPolling() }
+        .onReceive(settingsStore.didClosePanel) { stopMonitoring() }
+        .onChange(of: settingsStore.recordingShortcut) {
+            if !settingsStore.recordingShortcut { stopRecordingShortcut() }
         }
-        .onDisappear {
-            stopRecordingShortcut()
-            permissionPollTask?.cancel()
-            permissionPollTask = nil
-        }
+        .onDisappear { stopMonitoring() }
+    }
+
+    private func stopMonitoring() {
+        stopRecordingShortcut()
+        permissionPollTask?.cancel()
+        permissionPollTask = nil
     }
 
     // MARK: - Screenshot section
@@ -66,11 +73,10 @@ struct SettingsGeneralPage: View {
     private var screenshotSection: some View {
         SettingsSection(title: L.pick("Screenshot", "截图")) {
             SettingsToggleRow(
-                title: L.pick("Use Vision OCR", "使用 Vision OCR"),
-                subtitle: L.pick(
-                    "Recognise text locally, then translate. Falls back to AI vision when no text is found.",
-                    "先在本地识别文字，再进行翻译。识别不到文字时使用 AI 视觉。"
-                ),
+                title: L.pick("Read text on this Mac", "本机识字"),
+                subtitle: draft.screenshotUseVisionOCR
+                    ? L.pick("Send recognized text. Ask before sending images.", "先翻译文字，发图前会询问")
+                    : L.pick("Ask before sending each screenshot to AI.", "每次将截图发给 AI 前都会询问"),
                 isOn: $draft.screenshotUseVisionOCR,
                 onChange: save
             )
@@ -94,7 +100,7 @@ struct SettingsGeneralPage: View {
                         .foregroundStyle(.primary)
                     Text(L.pick(
                         "Tried in order. Add the languages you often capture.",
-                        "按顺序识别。添加你常截到的语言。"
+                        "按添加顺序优先识别"
                     ))
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -183,7 +189,7 @@ struct SettingsGeneralPage: View {
     private var translatorNavSection: some View {
         SettingsSection(title: L.pick("Translators", "翻译方式")) {
             translatorNavRow(
-                title: L.pick("API Translation", "API 翻译"),
+                title: L.pick("Online translation", "在线翻译"),
                 subtitle: apiSubtitle,
                 isOn: $draft.apiEnabled,
                 onTap: openAPIPage
@@ -194,6 +200,12 @@ struct SettingsGeneralPage: View {
                 subtitle: aiSubtitle,
                 isOn: $draft.aiEnabled,
                 onTap: openAIPage
+            )
+            Divider().padding(.horizontal, 10)
+            SettingsNavRow(
+                title: L.pick("Glossary", "术语表"),
+                subtitle: L.pick("Save preferred translations", "保存常用词的固定译法"),
+                action: openGlossary
             )
         }
     }
@@ -207,17 +219,10 @@ struct SettingsGeneralPage: View {
     }
 
     private var apiSubtitle: String {
-        let enabled = draft.apiProviders.filter(\.enabled).compactMap { entry -> String? in
-            switch entry.kind {
-            case .google: return "Google"
-            case .microsoft: return "Microsoft"
-            case .ai, .none: return nil
-            }
-        }
-        if enabled.isEmpty {
-            return L.pick("No translators enabled", "未启用任何翻译源")
-        }
-        return enabled.joined(separator: " · ")
+        let names = draft.apiProviders.filter(\.enabled).map(\.settingsName)
+        guard !names.isEmpty else { return L.pick("Choose a service", "选择翻译源") }
+        let services = names.joined(separator: " · ")
+        return draft.apiEnabled ? L.pick("Send text to \(services)", "文字发给 \(services)") : services
     }
 
     private func translatorNavRow(
@@ -226,36 +231,35 @@ struct SettingsGeneralPage: View {
         isOn: Binding<Bool>,
         onTap: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        HStack(spacing: 8) {
+            Button(action: onTap) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
-            Toggle("", isOn: isOn)
+            .buttonStyle(.plain)
+            Toggle(title, isOn: isOn.saving(save))
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()
-                .onChange(of: isOn.wrappedValue) { _ in save() }
             Button(action: onTap) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L.pick("Configure \(title)", "配置\(title)"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .onTapGesture { onTap() }
     }
 
     // MARK: - Cache section
@@ -278,8 +282,7 @@ struct SettingsGeneralPage: View {
                     "Older entries are discarded automatically.",
                     "超过天数的条目会自动清除。"
                 ),
-                value: $draft.cacheTTLDays,
-                range: 1...365
+                value: $draft.cacheTTLDays
             )
             .opacity(draft.cacheEnabled ? 1 : 0.4)
             .disabled(!draft.cacheEnabled)
@@ -290,8 +293,7 @@ struct SettingsGeneralPage: View {
                     "Once reached, the least recently used entries are removed.",
                     "达到上限后，按最久未用清除。"
                 ),
-                value: $draft.cacheMaxEntries,
-                range: 100...50000
+                value: $draft.cacheMaxEntries
             )
             .opacity(draft.cacheEnabled ? 1 : 0.4)
             .disabled(!draft.cacheEnabled)
@@ -301,8 +303,7 @@ struct SettingsGeneralPage: View {
     private func cacheNumberRow(
         title: String,
         subtitle: String,
-        value: Binding<Int>,
-        range: ClosedRange<Int>
+        value: Binding<Int>
     ) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
@@ -314,16 +315,11 @@ struct SettingsGeneralPage: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            TextField("", value: value, format: .number)
+            TextField(title, value: value.saving(debouncedSave), format: .number)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 80)
-                .onChange(of: value.wrappedValue) { newValue in
-                    let clamped = min(max(newValue, range.lowerBound), range.upperBound)
-                    if clamped != newValue { value.wrappedValue = clamped }
-                    debouncedSave()
-                }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -332,14 +328,22 @@ struct SettingsGeneralPage: View {
     // MARK: - Other sections (Permissions / General / Hotkeys)
 
     private var permissionsSection: some View {
-        // Three permissions, each gating a specific capability. Order is
-        // chosen so the most user-visible feature (hotkeys) sits in the
-        // middle — both other rows make less sense without it.
         VStack(alignment: .leading, spacing: 8) {
             if secureInputActive {
                 secureInputWarning
             }
             permissionsSectionInner
+            if let shortcutError {
+                Text(shortcutError).font(.system(size: 11)).foregroundStyle(.orange)
+            } else if recordingTarget != nil {
+                Text(L.pick("Press a shortcut or Esc to cancel.", "按下新组合键，Esc 取消"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            } else if draft.conflictingShortcuts {
+                Text(L.pick("These shortcuts match. Change one to use both.", "快捷键重复，请修改其中一个"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            }
         }
     }
 
@@ -383,20 +387,35 @@ struct SettingsGeneralPage: View {
     }
 
     private var permissionsSectionInner: some View {
-        SettingsSection(title: L.pick("Permissions", "权限")) {
+        SettingsSection(title: L.pick("Shortcuts & permissions", "快捷键与权限")) {
             SettingsPermissionRow(
-                title: L.pick("Selection translation", "划词翻译"),
-                requirement: L.pick("Accessibility", "辅助功能"),
+                title: L.pick("Translate selection", "划词翻译"),
+                requirement: L.pick("Accessibility for shortcuts", "快捷键需辅助功能"),
                 granted: accessibilityTrusted,
+                shortcut: draft.textHotKey.displayName,
+                isRecording: recordingTarget == .text,
+                record: { toggleRecording(.text) },
                 openSettings: PermissionChecker.openAccessibilitySettings
             )
             Divider().padding(.horizontal, 10)
             SettingsPermissionRow(
-                title: L.pick("Screenshot translation", "截图翻译"),
-                requirement: L.pick("Screen recording", "屏幕录制"),
+                title: L.pick("Translate screenshot", "截图翻译"),
+                requirement: L.pick("Screen recording for capture", "仅截图需屏幕录制"),
                 granted: screenRecordingTrusted,
+                shortcut: draft.screenshotHotKey.displayName,
+                isRecording: recordingTarget == .screenshot,
+                record: { toggleRecording(.screenshot) },
                 openSettings: PermissionChecker.openScreenRecordingSettings
             )
+            Divider().padding(.horizontal, 10)
+            HStack {
+                Button(L.pick("Type or paste", "输入翻译")) { onInput("") }
+                Spacer()
+                Button(L.pick("Try a sample", "试译示例")) { onInput(draft.sampleText) }
+            }
+            .controlSize(.small)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
     }
 
@@ -429,21 +448,22 @@ struct SettingsGeneralPage: View {
 
     private var targetLanguageRow: some View {
         languagePickerRow(
-            title: L.pick("Target Language", "目标语言"),
+            title: L.pick("Translate into", "目标语言"),
             subtitle: nil,
-            selection: $draft.targetLanguage
+            reverse: false
         )
+        .disabled(settingsStore.overrides.locks(\.targetLanguage))
     }
 
     private var secondaryTargetLanguageRow: some View {
-        languagePickerRow(
-            title: L.pick("Secondary Language", "第二目标语言"),
-            subtitle: L.pick(
-                "Used when the source is already in the target language",
-                "原文已是目标语言时，改译成这个"
-            ),
-            selection: $draft.secondaryTargetLanguage
+        let name = LanguageCode.bcp47(from: draft.targetLanguage)
+            .map { LanguageDetector.displayName(for: $0) } ?? draft.targetLanguage
+        return languagePickerRow(
+            title: L.pick("Reverse translation", "反向翻译"),
+            subtitle: L.pick("When the source is \(name)", "原文是\(name)时译成"),
+            reverse: true
         )
+        .disabled(settingsStore.overrides.locks(\.targetLanguage))
     }
 
     /// Native SwiftUI `Picker` so the chevron / hover background / focus
@@ -455,7 +475,14 @@ struct SettingsGeneralPage: View {
     /// popup button hugs its longest option label — so the picker sits in a
     /// trailing-aligned fixed-width container to share the right edge with
     /// the segmented controls below.
-    private func languagePickerRow(title: String, subtitle: String?, selection: Binding<String>) -> some View {
+    private func languagePickerRow(title: String, subtitle: String?, reverse: Bool) -> some View {
+        let selection = Binding<String>(
+            get: { reverse ? draft.secondaryTargetLanguage : draft.targetLanguage },
+            set: { language in
+                draft.selectLanguage(language, reverse: reverse)
+                save()
+            }
+        )
         let isCustom = !selection.wrappedValue.isEmpty
             && !TargetLanguagePreset.all.contains(selection.wrappedValue)
         return HStack(spacing: 10) {
@@ -472,13 +499,19 @@ struct SettingsGeneralPage: View {
             Spacer(minLength: 8)
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Picker("", selection: selection) {
+                Picker(title, selection: selection) {
+                    if reverse {
+                        Text(L.pick("Off", "关闭")).tag("")
+                        Divider()
+                    }
                     if isCustom {
                         Text(selection.wrappedValue).tag(selection.wrappedValue)
                         Divider()
                     }
                     ForEach(TargetLanguagePreset.all, id: \.self) { preset in
-                        Text(preset).tag(preset)
+                        Text(preset)
+                            .tag(preset)
+                            .disabled(reverse && preset == draft.targetLanguage)
                     }
                 }
                 .labelsHidden()
@@ -487,9 +520,6 @@ struct SettingsGeneralPage: View {
                 // the row label next to it.
                 .controlSize(.small)
                 .fixedSize()
-                .onChange(of: selection.wrappedValue) { _ in
-                    save()
-                }
             }
             .frame(width: generalControlWidth, alignment: .trailing)
         }
@@ -518,7 +548,7 @@ struct SettingsGeneralPage: View {
             // edge of every General-section control to the same x.
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Picker("", selection: $draft.uiLanguage) {
+                Picker(L.pick("Interface language", "界面语言"), selection: $draft.uiLanguage.saving(save)) {
                     Text(L.pick("Auto", "自动")).tag(UILanguage.auto)
                     Text("English").tag(UILanguage.english)
                     Text("中文").tag(UILanguage.chinese)
@@ -527,21 +557,11 @@ struct SettingsGeneralPage: View {
                 .labelsHidden()
                 .controlSize(.mini)
                 .fixedSize()
-                .onChange(of: draft.uiLanguage) { _ in
-                    save()
-                }
             }
             .frame(width: generalControlWidth, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-    }
-
-    private var hotkeysSection: some View {
-        SettingsSection(title: L.pick("Hotkeys", "快捷键")) {
-            shortcutRow(L.pick("Selection translation", "划词翻译"), shortcut: $draft.textHotKey, target: .text)
-            shortcutRow(L.pick("Screenshot translation", "截图翻译"), shortcut: $draft.screenshotHotKey, target: .screenshot)
-        }
     }
 
     private var appearanceRow: some View {
@@ -561,7 +581,7 @@ struct SettingsGeneralPage: View {
             // pinned to a trailing-aligned fixed-width parent.
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Picker("", selection: $draft.appearanceMode) {
+                Picker(L.pick("Appearance", "外观"), selection: $draft.appearanceMode.saving(save)) {
                     Text(L.pick("Auto", "自动")).tag(AppearanceMode.auto)
                     Text(L.pick("Light", "浅色")).tag(AppearanceMode.light)
                     Text(L.pick("Dark", "深色")).tag(AppearanceMode.dark)
@@ -570,9 +590,6 @@ struct SettingsGeneralPage: View {
                 .labelsHidden()
                 .controlSize(.mini)
                 .fixedSize()
-                .onChange(of: draft.appearanceMode) { _ in
-                    save()
-                }
             }
             .frame(width: generalControlWidth, alignment: .trailing)
         }
@@ -615,63 +632,33 @@ struct SettingsGeneralPage: View {
 
     // MARK: - Hotkey recording
 
-    private func shortcutRow(
-        _ title: String,
-        shortcut: Binding<KeyboardShortcutConfig>,
-        target: ShortcutTarget
-    ) -> some View {
-        let isRecording = recordingTarget == target
-        return Button {
-            if isRecording {
-                stopRecordingShortcut()
-            } else {
-                beginRecordingShortcut(target)
-            }
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Text(isRecording
-                         ? L.pick("Press a new combo, Esc to cancel", "按下新组合键，Esc 取消")
-                         : shortcut.wrappedValue.displayName)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(isRecording ? Color.accentColor : .secondary)
-                }
-                Spacer()
-                Image(systemName: isRecording ? "record.circle" : "pencil")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(isRecording ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func beginRecordingShortcut(_ target: ShortcutTarget) {
+    private func toggleRecording(_ target: ShortcutTarget) {
+        let wasRecording = recordingTarget == target
+        stopRecordingShortcut()
+        guard !wasRecording else { return }
         recordingTarget = target
-        stopShortcutMonitorOnly()
+        settingsStore.recordingShortcut = true
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard settingsStore.recordingShortcut else { return event }
             if event.keyCode == 53 {
-                self.recordingTarget = nil
-                self.stopShortcutMonitorOnly()
+                stopRecordingShortcut()
                 return nil
             }
-            guard let recordingTarget = self.recordingTarget,
-                  let shortcut = KeyboardShortcutConfig(event: event) else {
-                return event
+            guard let shortcut = KeyboardShortcutConfig(event: event) else {
+                shortcutError = L.pick("Include a modifier key, such as Option.", "请同时按住 ⌥ 等修饰键")
+                return nil
             }
-            switch recordingTarget {
-            case .text:
-                draft.textHotKey = shortcut
-            case .screenshot:
-                draft.screenshotHotKey = shortcut
+            var updated = draft
+            switch target {
+            case .text: updated.textHotKey = shortcut
+            case .screenshot: updated.screenshotHotKey = shortcut
             }
-            self.recordingTarget = nil
-            self.stopShortcutMonitorOnly()
+            guard !updated.conflictingShortcuts else {
+                shortcutError = L.pick("Already in use. Try another shortcut or press Esc.", "快捷键重复，请换一个或按 Esc 取消")
+                return nil
+            }
+            draft = updated
+            stopRecordingShortcut()
             save()
             return nil
         }
@@ -679,10 +666,8 @@ struct SettingsGeneralPage: View {
 
     private func stopRecordingShortcut() {
         recordingTarget = nil
-        stopShortcutMonitorOnly()
-    }
-
-    private func stopShortcutMonitorOnly() {
+        shortcutError = nil
+        if settingsStore.recordingShortcut { settingsStore.recordingShortcut = false }
         if let shortcutMonitor {
             NSEvent.removeMonitor(shortcutMonitor)
             self.shortcutMonitor = nil
@@ -698,11 +683,12 @@ struct SettingsGeneralPage: View {
     }
 
     private func startPermissionPolling() {
+        refreshPermissionStatus()
         permissionPollTask?.cancel()
         permissionPollTask = Task { @MainActor in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                refreshPermissionStatus()
+                try? await Task.sleep(for: .milliseconds(1500))
+                if !Task.isCancelled { refreshPermissionStatus() }
             }
         }
     }

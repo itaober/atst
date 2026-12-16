@@ -1,19 +1,5 @@
 import Foundation
 
-/// Per-day translation event counter with two parallel counters:
-/// `total` (every user-triggered translation, cache hits included) and
-/// `new` (cache misses — translations that actually called a provider).
-///
-/// Separate from `TranslationCache` because cache only records unique
-/// translations (one entry per source text), so cache-derived stats miss
-/// repeated lookups of the same word. This counter increments on every
-/// user-triggered translation, so the stats sparkline reflects actual
-/// usage volume; the secondary `new` line lets the user see how much of
-/// that volume was fresh vocabulary vs cached lookups.
-///
-/// Persisted as a tiny JSON file in `~/Library/Caches/dev.local.atst/`
-/// alongside the translation cache. Auto-prunes to the last 90 days on
-/// load.
 @MainActor
 final class TranslationStats: ObservableObject {
     static let shared = TranslationStats()
@@ -35,8 +21,8 @@ final class TranslationStats: ObservableObject {
     private let storageURL: URL
     private var saveDebounceTask: Task<Void, Never>?
 
-    init() {
-        let dir = FileManager.default
+    init(directory: URL? = nil) {
+        let dir = directory ?? FileManager.default
             .urls(for: .cachesDirectory, in: .userDomainMask)
             .first!
             .appendingPathComponent(Branding.bundleIdentifier, isDirectory: true)
@@ -85,9 +71,10 @@ final class TranslationStats: ObservableObject {
     /// Wipe every bucket. Called by the "Clear" button alongside cache
     /// clearing so the two stay visually consistent.
     func clear() {
+        saveDebounceTask?.cancel()
         buckets.removeAll()
         revision &+= 1
-        scheduleSave()
+        saveToDisk()
     }
 
     // MARK: - Internals
