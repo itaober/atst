@@ -28,6 +28,12 @@ Requires **macOS 14 or later**. The DMG is for Apple Silicon. On Intel Macs, bui
 
 The app uses an ad-hoc signature and has no Apple notarization. macOS may block it or ask you to renew permissions after an update. Check the SHA-256 on the release page and see [Apple’s instructions for opening apps](https://support.apple.com/en-us/102445).
 
+## Updates
+
+When a new version is available, click **Update** in the menu bar panel. A ring shows progress. atst verifies the update, installs it, and restarts with your settings and glossary intact. You can retry a failed download. If verification fails, the current version stays in place.
+
+Versions up to v0.5.0 open GitHub. Follow the installation steps above one more time to get a version with in-app updates.
+
 ## Usage
 
 | Goal | Action |
@@ -84,7 +90,7 @@ New cloud integrations are off by default and may incur charges on your own acco
 
 ## Build from source
 
-Use a Swift toolchain with the macOS SDK. The app uses Swift Package Manager with no third-party dependencies.
+Use a Swift toolchain with the macOS SDK. Swift Package Manager downloads [Sparkle](https://sparkle-project.org/). Local builds disable update checks by default. Only releases configured for signed updates check for new versions.
 
 ```bash
 git clone https://github.com/itaober/atst.git

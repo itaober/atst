@@ -6,7 +6,8 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
-(no changes yet)
+- Click **Update** in the menu bar panel to download, verify, install, and restart. A ring shows progress.
+- Stop requesting Accessibility permission again on every upgrade. You can still grant it from the menu bar panel.
 
 ## v0.5.0
 

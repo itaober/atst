@@ -21,6 +21,7 @@ APP="$MOUNT/atst.app"
 EXECUTABLE="$APP/Contents/MacOS/atst"
 FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
 test -x "$EXECUTABLE"
+test -s "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 test -x "$FRAMEWORK/Autoupdate"
 test -x "$FRAMEWORK/Updater.app/Contents/MacOS/Updater"
 test -x "$FRAMEWORK/XPCServices/Installer.xpc/Contents/MacOS/Installer"
@@ -37,6 +38,7 @@ test "$(plutil -extract SUEnableAutomaticChecks raw "$PLIST")" = false
 test "$(plutil -extract SUAllowsAutomaticUpdates raw "$PLIST")" = false
 test "$(plutil -extract SUVerifyUpdateBeforeExtraction raw "$PLIST")" = true
 test "$(plutil -extract SURequireSignedFeed raw "$PLIST")" = true
+[[ "$(plutil -extract SUSignedFeedFailureExpirationInterval raw "$PLIST")" =~ ^0([.]0+)?$ ]]
 if [[ -n "${ATST_SPARKLE_PUBLIC_KEY:-}" ]]; then
   test "$(plutil -extract SUPublicEDKey raw "$PLIST")" = "$ATST_SPARKLE_PUBLIC_KEY"
   test "$(plutil -extract SUFeedURL raw "$PLIST")" = 'https://github.com/itaober/atst/releases/latest/download/appcast.xml'

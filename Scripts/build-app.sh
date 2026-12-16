@@ -22,7 +22,7 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 FRAMEWORK="$CONTENTS_DIR/Frameworks/Sparkle.framework"
-SPARKLE_SLICE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64"
+SPARKLE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle"
 PUBLIC_KEY="${ATST_SPARKLE_PUBLIC_KEY:-}"
 
 # Version string for Info.plist. Strip a leading "v" if present so
@@ -65,7 +65,8 @@ fi
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$CONTENTS_DIR/Frameworks"
-ditto "$SPARKLE_SLICE/Sparkle.framework" "$FRAMEWORK"
+ditto "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$FRAMEWORK"
+cp "$SPARKLE/LICENSE" "$RESOURCES_DIR/Sparkle-LICENSE.txt"
 cp "$BUILD_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
 

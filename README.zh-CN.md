@@ -28,6 +28,12 @@
 
 发布包使用临时签名，未经 Apple 公证。macOS 可能阻止打开，升级后也可能要求重新授权。请先核对发布页的 SHA-256，参阅 [Apple 的应用打开说明](https://support.apple.com/zh-cn/102445)。
 
+## 更新
+
+发现新版时，点菜单栏面板右上角的 **更新**。左侧圆环显示进度。atst 验证更新包、安装并自动重启，保留设置和术语表。下载失败可重试，签名验证失败会保留旧版。
+
+v0.5.0 及更早版本只会打开 GitHub。请按上面的安装步骤再手动升级一次。以后看到 **更新** 就能在应用内升级。
+
 ## 使用
 
 | 想做什么 | 操作 |
@@ -84,7 +90,7 @@
 
 ## 从源码构建
 
-使用带 macOS SDK 的 Swift 工具链。项目使用 Swift Package Manager，无第三方依赖。
+使用带 macOS SDK 的 Swift 工具链。Swift Package Manager 会下载 [Sparkle](https://sparkle-project.org/)。本地构建默认关闭更新，只有配置更新签名的发布包才会检查新版。
 
 ```bash
 git clone https://github.com/itaober/atst.git
