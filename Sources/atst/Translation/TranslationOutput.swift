@@ -22,120 +22,85 @@ struct TranslationOutput: Equatable, Codable {
 }
 
 enum TranslationOutputParser {
-    /// Parse a possibly-incomplete model response. During streaming the closing
-    /// tag may not have arrived yet — in that case we fall back to "everything
-    /// after the opening `<atst-result>`" as the in-progress result so the user
-    /// sees text appearing token by token.
     static func parse(_ raw: String) -> TranslationOutput {
-        let phonetic = extractClosedTag("atst-phonetic", from: raw)
-        let description = extractClosedTag("atst-desc", from: raw)
-        // `<atst-translatable>` is optional. We only recognise the literal
-        // string `false` (case-insensitive). Anything else — absent, `true`,
-        // empty, weird — is treated as translatable. Prompt teaches the
-        // model to emit exactly `false` so we stay strict on input.
-        let translatableTag = (extractClosedTag("atst-translatable", from: raw) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        let untranslatable = translatableTag == "false"
-        if let closed = extractClosedTag("atst-result", from: raw) {
-            let items = extractItems(in: closed)
-            return TranslationOutput(
-                result: items.joined(separator: "\n"),
-                items: items,
-                phonetic: phonetic,
-                description: description,
-                untranslatable: untranslatable
-            )
-        }
-        if let partial = extractAfterOpenTag("atst-result", in: raw) {
-            let items = extractItems(in: partial)
-            return TranslationOutput(
-                result: items.joined(separator: "\n"),
-                items: items,
-                phonetic: phonetic,
-                description: description,
-                untranslatable: untranslatable
-            )
-        }
-        // Model didn't emit any tag yet (or doesn't follow the protocol) —
-        // fall back to whatever it's saying so the user isn't staring at a
-        // blank panel.
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return TranslationOutput(
-            result: trimmed,
-            items: trimmed.isEmpty ? [] : [trimmed],
-            phonetic: phonetic,
-            description: description,
-            untranslatable: untranslatable
-        )
+        (try? parse(raw, preview: true)) ?? .empty
     }
 
-    /// Pull `<atst-item>...</atst-item>` blocks from a chunk. If we encounter
-    /// any `<atst-item>` tag at all we treat the body as "tagged output" — even
-    /// if every item turned out to be empty — and return an empty list so
-    /// callers can surface a proper "no result" error instead of rendering
-    /// the raw XML scaffolding to the user.
-    private static func extractItems(in body: String) -> [String] {
-        var items: [String] = []
-        var sawAnyTag = false
-        var cursor = body.startIndex
-        while let openRange = body.range(of: "<atst-item>", range: cursor..<body.endIndex) {
-            sawAnyTag = true
-            let after = openRange.upperBound
-            if let closeRange = body.range(of: "</atst-item>", range: after..<body.endIndex) {
-                let inner = body[after..<closeRange.lowerBound]
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty {
-                    items.append(inner)
+    static func parseFinal(_ raw: String) throws -> TranslationOutput {
+        try parse(raw, preview: false)
+    }
+
+    static func parseScreenshot(_ raw: String) throws -> TranslationOutput {
+        if raw.trimmingCharacters(in: .whitespacesAndNewlines) == "<atst-no-text/>" {
+            throw AppError.noScreenshotText
+        }
+        return try parseFinal(raw)
+    }
+
+    // Only atst tags are markup. Source code, HTML fragments and ampersands
+    // in the translated content must stay literal.
+    private static func parse(_ raw: String, preview: Bool) throws -> TranslationOutput {
+        var rest = raw.drop(while: \.isWhitespace)
+
+        func consume(_ tag: String) -> Bool {
+            guard rest.hasPrefix(tag) else { return false }
+            rest = rest.dropFirst(tag.count).drop(while: \.isWhitespace)
+            return true
+        }
+
+        func read(until closing: String, showPartial: Bool = false) throws -> String {
+            let content: Substring
+            if let end = rest.range(of: closing) {
+                content = rest[..<end.lowerBound]
+                rest = rest[end.upperBound...].drop(while: \.isWhitespace)
+            } else if preview {
+                var partial = rest
+                if let cut = partial.lastIndex(of: "<"), closing.hasPrefix(partial[cut...]) {
+                    partial = partial[..<cut]
                 }
-                cursor = closeRange.upperBound
+                content = showPartial ? partial : ""
+                rest = ""
             } else {
-                // Partial item still streaming — surface what's there so the
-                // user sees text appearing token-by-token.
-                let inner = body[after...].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty {
-                    items.append(inner)
-                }
-                break
+                throw AppError.incompleteTranslation
+            }
+            guard !content.contains("<atst-"), !content.contains("</atst-") else {
+                throw AppError.incompleteTranslation
+            }
+            return content.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        guard consume("<atst-result>") else { throw AppError.incompleteTranslation }
+        var items: [String] = []
+        while consume("<atst-item>") {
+            let item = try read(until: "</atst-item>", showPartial: true)
+            if !item.isEmpty {
+                items.append(item)
+            } else if !preview {
+                throw AppError.incompleteTranslation
             }
         }
-        if !items.isEmpty { return items }
-        if sawAnyTag {
-            // Tags arrived but all empty — caller should treat as "no result".
-            return []
+        var result = TranslationOutput(result: items.joined(separator: "\n"), items: items, phonetic: nil, description: nil)
+        guard consume("</atst-result>"), !items.isEmpty else {
+            if preview { return result }
+            throw AppError.incompleteTranslation
         }
-        // No tags at all (model ignored protocol) — fall back to raw body.
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? [] : [trimmed]
-    }
-
-    private static func extractClosedTag(_ tag: String, from raw: String) -> String? {
-        let open = "<\(tag)>"
-        let close = "</\(tag)>"
-        guard let openRange = raw.range(of: open),
-              let closeRange = raw.range(of: close, range: openRange.upperBound..<raw.endIndex) else {
-            return nil
-        }
-        let inner = raw[openRange.upperBound..<closeRange.lowerBound]
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return inner.isEmpty ? nil : inner
-    }
-
-    private static func extractAfterOpenTag(_ tag: String, in raw: String) -> String? {
-        let open = "<\(tag)>"
-        guard let openRange = raw.range(of: open) else { return nil }
-        let trailing = raw[openRange.upperBound...]
-        // Strip any partial trailing `<` so we don't show "<a" mid-token.
-        var text = String(trailing)
-        if let cut = text.range(of: "<", options: .backwards) {
-            // Heuristic: only cut if the `<` has no matching `>` after it yet —
-            // means it's the start of the closing tag we haven't finished.
-            let after = text[cut.upperBound...]
-            if !after.contains(">") {
-                text = String(text[..<cut.lowerBound])
+        var seen = Set<String>()
+        let allowed = ["atst-phonetic", "atst-desc", "atst-translatable"]
+        while !rest.isEmpty {
+            guard let tag = allowed.first(where: { consume("<\($0)>") }), seen.insert(tag).inserted else {
+                if preview { return result }
+                throw AppError.incompleteTranslation
+            }
+            let value = try read(until: "</\(tag)>")
+            if value.isEmpty && (tag != "atst-translatable" || preview) { continue }
+            switch tag {
+            case "atst-phonetic": result.phonetic = value
+            case "atst-desc": result.description = value
+            default:
+                guard ["true", "false"].contains(value.lowercased()) else { throw AppError.incompleteTranslation }
+                result.untranslatable = value.lowercased() == "false"
             }
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return result
     }
 }

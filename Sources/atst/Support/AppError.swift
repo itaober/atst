@@ -3,25 +3,25 @@ import Foundation
 enum AppError: LocalizedError {
     case accessibilityPermissionRequired
     case noSelectedText
-    case invalidAIBaseURL(String)
+    case invalidAIBaseURL
+    case invalidAIConfiguration
+    case invalidAzureConfiguration
     case noTextModelConfigured
     case noScreenshotModelConfigured
-    case aiRequestFailed(String)
-    case aiUnavailable(String)
-    /// Built-in HTTP translators (Google / Microsoft). `name` is the
-    /// provider's display name so the row copy never says "AI" for them.
+    case aiRequestFailed(Int)
+    case aiUnavailable
+    case aiTimedOut
+    case incompleteTranslation
     case providerRequestFailed(name: String, detail: String)
     case providerUnavailable(name: String, detail: String)
+    case providerCoolingDown(name: String)
+    case textTooLong
     case emptyTranslation
     case noScreenshotText
-    case visionModelLikelyUnsupported(String)
+    case visionModelUnsupported
     case screenRecordingPermissionRequired
     case screenshotCancelled
     case screenshotFailed(String)
-    /// User has Vision OCR disabled AND AI translation disabled, so there's
-    /// no path to translate a screenshot. Surfaced when the user fires the
-    /// screenshot hotkey in this configuration; the recovery suggestion
-    /// tells them which switch to flip.
     case aiDisabledForVision
 
     var errorDescription: String? {
@@ -30,29 +30,42 @@ enum AppError: LocalizedError {
             return L.pick("Accessibility permission required", "需要辅助功能权限")
         case .noSelectedText:
             return L.pick("No selected text", "没有取到选中的文本")
-        case .invalidAIBaseURL(let url):
-            return L.pick("Invalid AI Base URL: \(url)", "AI Base URL 无效：\(url)")
+        case .invalidAIBaseURL:
+            return L.pick("Invalid AI service address", "AI 服务地址无效")
+        case .invalidAIConfiguration:
+            return L.pick("Check the AI settings", "请检查 AI 设置")
+        case .invalidAzureConfiguration:
+            return L.pick("Check your Azure settings", "请检查 Azure 设置")
         case .noTextModelConfigured:
-            return L.pick("Translation model not configured", "还没有配置划词翻译模型")
+            return L.pick("Translation model not configured", "还没有配置翻译模型")
         case .noScreenshotModelConfigured:
-            return L.pick("Screenshot model not configured", "还没有配置截图翻译模型")
+            return L.pick("Screenshot model not configured", "还没有配置截图模型")
         case .aiUnavailable:
             return L.pick("Can't reach AI service", "AI 服务无法连接")
-        case .aiRequestFailed:
-            return L.pick("AI request failed", "AI 请求失败")
+        case .aiTimedOut:
+            return L.pick("AI request timed out", "AI 请求超时")
+        case .aiRequestFailed(401), .aiRequestFailed(403):
+            return L.pick("AI access denied", "AI 服务拒绝了访问")
+        case .aiRequestFailed(429):
+            return L.pick("AI request limit reached", "AI 请求已达上限")
+        case .aiRequestFailed(let status):
+            return L.pick("AI request failed (HTTP \(status))", "AI 请求失败（HTTP \(status)）")
+        case .incompleteTranslation:
+            return L.pick("Incomplete translation", "未收到完整译文")
         case .providerUnavailable(let name, _):
             return L.pick("Can't reach \(name)", "\(name) 无法连接")
         case .providerRequestFailed(let name, _):
             return L.pick("\(name) request failed", "\(name) 请求失败")
+        case .providerCoolingDown(let name):
+            return L.pick("\(name) paused after repeated failures", "\(name) 连续失败，已暂停")
+        case .textTooLong:
+            return L.pick("Text is too long", "原文太长")
         case .emptyTranslation:
-            return L.pick("Model returned no translation", "模型没有返回翻译结果")
+            return L.pick("No translation received", "未收到译文")
         case .noScreenshotText:
-            return L.pick("No readable text found in screenshot", "截图里没有识别到文字")
-        case .visionModelLikelyUnsupported:
-            return L.pick(
-                "Screenshot model likely doesn't support vision",
-                "截图模型可能不支持图像识别"
-            )
+            return L.pick("No readable text found", "没识别到文字")
+        case .visionModelUnsupported:
+            return L.pick("This model does not accept images", "此模型不支持图片")
         case .screenRecordingPermissionRequired:
             return L.pick("Screen recording permission required", "需要屏幕录制权限")
         case .screenshotCancelled:
@@ -60,10 +73,7 @@ enum AppError: LocalizedError {
         case .screenshotFailed:
             return L.pick("Screenshot failed", "截图失败")
         case .aiDisabledForVision:
-            return L.pick(
-                "Can't translate screenshot — both AI and Vision OCR are off",
-                "无法翻译截图——AI 翻译和 Vision OCR 都已关闭"
-            )
+            return L.pick("Screenshot translation needs a text or image translator", "请先选择截图翻译方式")
         }
     }
 
@@ -75,53 +85,42 @@ enum AppError: LocalizedError {
                 "请在系统设置 → 隐私与安全性 → 辅助功能中允许 atst，然后再试一次。"
             )
         case .noSelectedText:
-            return L.pick(
-                "Select some copyable text first, then press the hotkey.",
-                "请先在当前应用里选中一段可复制的文本，再按快捷键。"
-            )
+            return L.pick("Select text or type it in the translation window.", "请选中文字，或在翻译窗口输入。")
         case .invalidAIBaseURL:
             return L.pick(
-                "Check the Base URL in Settings. atst uses OpenAI-compatible Chat Completions.",
-                "请在设置中检查 Base URL。当前版本使用 OpenAI-compatible Chat Completions。"
+                "Enter an HTTPS address or use HTTP on this Mac. Remove any query, fragment or sign-in details.",
+                "请填写 HTTPS 地址，本机可用 HTTP。移除链接参数、片段和登录信息。"
             )
+        case .invalidAzureConfiguration:
+            return L.pick("Check the region and access settings for your Translator resource.", "请核对 Azure 翻译资源的区域和访问设置。")
         case .noTextModelConfigured:
-            return L.pick(
-                "Open Settings and fill in the Translation Model field.",
-                "请打开设置，填写『翻译模型』。"
-            )
-        case .noScreenshotModelConfigured:
-            return L.pick(
-                "Open Settings and fill in a vision-capable model under Screenshot Model.",
-                "请打开设置，填写支持图片输入的『截图模型』。"
-            )
-        case .aiUnavailable(let detail):
-            return L.pick(
-                "Make sure the Base URL is reachable; check the API key if needed. Detail: \(detail)",
-                "请确认 Base URL 可访问，必要时检查 API Key。详情：\(detail)"
-            )
-        case .aiRequestFailed(let detail):
-            return detail
+            return L.pick("Open settings and enter a translation model.", "请在设置中填写翻译模型。")
+        case .noScreenshotModelConfigured, .visionModelUnsupported:
+            return L.pick("Choose a model that accepts images in AI settings.", "请在 AI 设置中选择支持图片的截图模型。")
+        case .aiUnavailable:
+            return L.pick("Check the network and the AI service address.", "请检查网络和 AI 服务地址。")
+        case .aiTimedOut:
+            return L.pick("Retry or increase the timeout in AI settings.", "请重试，或在 AI 设置中延长超时时间。")
+        case .invalidAIConfiguration, .aiRequestFailed(401), .aiRequestFailed(403):
+            return L.pick("Check your access to the selected model.", "请检查模型访问权限和凭据。")
+        case .aiRequestFailed(429):
+            return L.pick("Retry later or check your remaining quota.", "请稍后重试，或检查剩余额度。")
+        case .aiRequestFailed(413), .textTooLong:
+            return L.pick("Retry with a smaller selection.", "请缩小选区后重试。")
+        case .aiRequestFailed(400), .aiRequestFailed(404), .aiRequestFailed(422):
+            return L.pick("Check the AI service address and model name.", "请核对 AI 服务地址和模型名称。")
+        case .aiRequestFailed, .providerCoolingDown:
+            return L.pick("Retry later or choose another service.", "请稍后重试，或换一个翻译源。")
         case .providerUnavailable(_, let detail), .providerRequestFailed(_, let detail):
             return detail
-        case .emptyTranslation:
-            return L.pick(
-                "Try a different model, or shorten the input and retry.",
-                "可以换一个模型，或缩短要翻译的文本后重试。"
-            )
+        case .emptyTranslation, .incompleteTranslation:
+            return L.pick("Retry or shorten the input.", "请重试，或缩短原文。")
         case .noScreenshotText:
-            return L.pick(
-                "Vision OCR didn't find text and AI vision isn't available. Open /tmp/atst-last-screenshot.png to inspect the capture, add languages in Settings → Screenshot, or enable AI with a vision model.",
-                "Vision OCR 未识别到文字，且 AI 视觉不可用。可打开 /tmp/atst-last-screenshot.png 查看截图，到 设置 → 截图 增加识别语言，或启用 AI 翻译并配置支持图像的模型。"
-            )
-        case .visionModelLikelyUnsupported(let model):
-            return L.pick(
-                "\(model) returned nothing — it likely doesn't accept image input. Pick a vision model (e.g. gpt-4o, claude-3.5-sonnet, qwen-vl) under Settings → Screenshot Model.",
-                "\(model) 没返回任何内容，多半不支持图像输入。请在设置里把『截图模型』换成支持视觉的模型（例如 gpt-4o、claude-3.5-sonnet、qwen-vl）。"
-            )
+            return L.pick("Select the text area again or add a recognition language.", "请重新框选文字，或在截图设置中添加识别语言。")
         case .screenRecordingPermissionRequired:
             return L.pick(
-                "Allow atst under System Settings → Privacy & Security → Screen Recording, then try screenshot translation again.",
-                "请在系统设置 → 隐私与安全性 → 屏幕录制中允许 atst，然后重新尝试截图翻译。"
+                "Allow atst under System Settings → Privacy & Security → Screen Recording, then try again.",
+                "请在系统设置 → 隐私与安全性 → 屏幕录制中允许 atst，然后重试。"
             )
         case .screenshotCancelled:
             return nil
@@ -129,8 +128,8 @@ enum AppError: LocalizedError {
             return detail
         case .aiDisabledForVision:
             return L.pick(
-                "Enable Vision OCR in Settings → Screenshot (uses Google / Microsoft), or enable AI translation with a vision-capable screenshot model.",
-                "请在 设置 → 截图 中启用 Vision OCR（走 Google / Microsoft），或启用 AI 翻译并配置支持图像的截图模型。"
+                "Enable on-device text recognition or configure an AI model that accepts images.",
+                "请打开本机识字，或启用 AI 并配置支持图片的截图模型。"
             )
         }
     }
