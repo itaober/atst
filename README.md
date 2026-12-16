@@ -36,10 +36,11 @@ If the file is in Downloads, run `shasum -a 256 ~/Downloads/atst.dmg` in Termina
 
 ## Updates
 
-Starting with **v0.7.0**, atst checks GitHub for updates on launch and every hour while it’s running. You can also check at any time. You don’t need a GitHub account or signing tools.
+Starting with **v0.7.0**, atst checks GitHub for updates on launch and every hour while it’s running. You don’t need a GitHub account or signing tools.
 
 | What you see | What to do |
 | --- | --- |
+| Version number in v0.7.0 or later | Open atst from the menu bar and click the version number. Choose **Check for Updates** or **View Release Notes** from the menu. |
 | **Update** in the atst menu | Click when you’re ready. Only then does atst download, verify, install, and restart. The ring shows progress. Your settings and glossary stay intact. |
 | No **Update** button in v0.6.0 | Quit and reopen atst to check now, or open its menu once four hours have passed since the last check. |
 | The button opens GitHub (v0.5.0 or earlier) | Quit atst and [install the newer release](#install) once. Select **Replace** in Finder, then reopen atst. Future updates run in the app. |
