@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**atst** (`a(i)-text-select-translate`) is a tiny macOS menu-bar translator written in pure Swift + SwiftUI + AppKit. No third-party deps. macOS 14+, Swift 5.9+ (Package.swift). The product is shipped as a self-signed `.app` inside a DMG.
+**atst** (`a(i)-text-select-translate`) is a tiny macOS menu-bar translator written in pure Swift + SwiftUI + AppKit. No third-party deps. macOS 14+, Swift 5.9+ (Package.swift). The product is shipped as a signed `.app` inside a DMG.
 
 ## Commands
 
@@ -30,58 +30,23 @@ bash Scripts/build-dmg.sh
 bash Scripts/release.sh v0.1.3
 ```
 
-There is **no test suite**. Verify changes by `swift build` (catches type errors), then `bash Scripts/build-app.sh && open .build/atst.app` for runtime smoke tests.
+Run swift test, then bash Scripts/build-dmg.sh. The macOS workflow exercises the automated tests and release build. Use temporary stores and isolated pasteboards in tests.
 
 ## High-level architecture
 
-### Two parallel translation flows
+### Input and translation
 
-The app has two top-level user actions that take very different code paths:
+Selection, menu-bar input and screenshot text all use TranslatorViewModel.translateSelection. SelectedTextProvider prefers Accessibility and snapshots supported clipboard items before simulating Copy. ScreenshotProvider removes each private temporary capture after reading. VisionOCRService retains the original lines as well as merged paragraphs. Image requests require a fresh confirmation for the selected image, model and service.
 
-1. **Selection translation** (`⌥D`) → `AppDelegate.translateSelection` → `viewModel.translateSelection` → fans out across every enabled `TranslationProvider` in parallel. The UI shows API rows (Google / Microsoft) stacked above an AI row.
+TranslatorViewModel owns the active TranslationRun. Each provider streams into its own row. Replacing a query cancels its tasks. Pinning transfers the run to a separate window until the remaining rows finish. Pinned notes and live results share SegmentRows and AISegmentBlock.
 
-2. **Screenshot translation** (`⌥S`) → `AppDelegate.translateScreenshot` → forks on `screenshotUseVisionOCR`:
-   - **OCR ON (default)**: `VisionOCRService` → text → reuse `translateSelection` (so screenshots also get the multi-provider UI)
-   - **OCR OFF, or OCR returned no text**: fall back to AI vision via `ScreenshotVisionService` (the legacy single-source path)
-   - **AI vision unavailable**: surface `AppError.aiDisabledForVision` with a recovery hint
+### Providers
 
-Anything you change to selection translation automatically benefits screenshot-with-OCR. Don't try to unify the AI vision path into `TranslationProvider` — image input has fundamentally different message shape and constraints, and `Google` / `Microsoft` can't accept images anyway.
+ProviderFactory creates the configured services. GoogleProvider and MicrosoftProvider use experimental channels. CloudProvider handles Azure Translator, Google Cloud Basic and DeepL. OnlineTranslation and LineBatch enforce limits and align translated lines with the original. Add new online services disabled by default, including during migration. OpenAIProvider assembles context-specific rules and only matching glossary entries. Preview parsing is permissive. Final parsing rejects incomplete results before caching. Exact glossary matches stay local.
 
-Two more entry points feed the same `translateSelection` pipeline:
+### Cache schema (v3)
 
-- **Manual input** — `TranslationState.input` renders a `TextEditor` in the tooltip; the panel is made key without activating the app, and its width follows the typed text with the normal `TooltipSizing` rule so the result doesn't jump. Reached from `⌥D` with nothing selected (`AppError.noSelectedText`); submission goes through `AppDelegate.translateText`, which the header refresh also uses (with `bypassCache: true`).
-- **Reverse translation** — `TranslatorViewModel.resolveLanguages` runs `LanguageDetector` (NaturalLanguage, on-device) on the source. If it's confidently (≥0.5) the configured target language, providers are built for `secondaryTargetLanguage` instead. Cache keys, the AI prompt and the header label all use the *effective* target, so never read `configuration.targetLanguage` directly inside the translation path.
-
-Line structure is preserved end to end: the AI prompt has an explicit keep-line-breaks rule plus a multi-paragraph example, Google and Microsoft send one array entry per non-blank line via `LineBatch`, and `VisionOCRService` merges soft-wrapped OCR lines into paragraphs (gap / indent / bullet heuristics) before handing text on.
-
-### `TranslationProvider` protocol
-
-In `Sources/atst/Translation/TranslationProvider.swift`. Three implementations:
-
-- `OpenAIProvider` — OpenAI-compatible Chat Completions, SSE streaming, multimodal-aware (text path only; screenshot path lives separately). Owns the XML tag protocol (`<atst-result>` / `<atst-item>` / `<atst-phonetic>` / `<atst-desc>` / `<atst-translatable>`).
-- `GoogleProvider` — unofficial `translate-pa.googleapis.com` endpoint. Public API key baked in. HTML entity decoder required for the response.
-- `MicrosoftProvider` — unofficial Edge translator endpoint. JWT auth via `MicrosoftAuthToken` actor (cached, auto-refresh with 30s buffer, 401 retry).
-
-Google / Microsoft throw `AppError.providerUnavailable` / `providerRequestFailed(name:detail:)` so their rows never say "AI"; the `ai*` cases are for the OpenAI path only.
-
-All providers return `AsyncThrowingStream<TranslationProviderEmission, Error>` so streaming (AI) and one-shot (API) flows share the same surface. `TranslatorViewModel` doesn't know which kind it's driving.
-
-### Per-segment state
-
-`TranslationState.text(TextSegments)` is the main translation state. `TextSegments` carries an array of `ProviderSegment` for API rows + an optional `ProviderSegment` for AI, plus `sourceLanguage` / `targetLanguage` for the header label. Each segment has its own lifecycle (`loading` / `streaming` / `success` / `failure`) and is updated independently as its provider's stream emits. `ProviderSegment.consecutiveFailures` (in-memory, per app run) drives the collapsed "failed N times · Disable" row once it reaches `APISegmentsBlock.collapseAfterFailures`. Screenshot AI vision uses its own state cases (`screenshotLoading` / `screenshotStreaming` / `screenshotSuccess`) — they're not crammed into `text(...)`.
-
-Row rendering that both the live tooltip and pinned notes need lives in `SegmentRows.swift` (`CopyButton`, `APISegmentsBlock`). `APISegmentsBlock` also merges successful providers with identical text into one "Google · Microsoft" row — do that kind of presentation logic there, not in the view model.
-
-When adding a provider: implement `TranslationProvider`, surface it in `TranslatorViewModel.makeProvider(for:)`, add an `APIProviderEntry` default in `AppConfiguration.defaultAPIProviders`.
-
-### Cache schema (v2)
-
-`TranslationCache` keys are per-segment:
-
-- AI: `v2 | ai | <model> | <targetLang> | p<0/1> | e<0/1> | <normalize(text)>` (phonetic/explanation toggles invalidate)
-- API: `v2 | <providerId> | <targetLang> | <normalize(text)>`
-
-Untranslatable results (AI: `<atst-translatable>false</atst-translatable>`; API: source == result heuristic) skip the cache. Legacy `v1|…` keys are auto-purged on launch.
+TranslationCache hashes the case-sensitive source, provider and target. AI entries also depend on the endpoint, model and actual messages. The cache persists results without a separate copy of the source. TranslationStats stores independent daily counters. Each store has a separate clear action.
 
 ### Bilingual UI
 
@@ -97,17 +62,11 @@ The header strip is draggable — `WindowDragHandle` (in `TooltipShared.swift`) 
 
 `TooltipPanel.canBecomeKey` returns `allowsKeyStatus`, which `FloatingPanelController` sets only while the manual-input editor is showing and clears as soon as the state moves on (re-ordering the panel to hand key status back). Keep it that way: a key window renders Liquid Glass in its clear "active" form, so a key tooltip looks see-through — the first trial round reported exactly that after a header drag. It's a `.nonactivatingPanel`, and the `⌥D` path shows it with `orderFrontRegardless` so the user's app keeps focus. Because the panel is not key after `⌥D`, **Esc is handled in the global CGEventTap** (`GlobalHotKeyMonitor.onEscape` → `FloatingPanelController.closeIfVisible`), not by a local key monitor.
 
-Pinned notes (`PinnedNoteView`) are independent windows constructed from a `PinnedNoteSnapshot` of the live tooltip's segments. They use a separate `PinnedNoteController` and are draggable via the whole window background (different from the live tooltip — pinned notes are meant to be repositioned freely).
+Pinned notes observe their own TranslationRun and cap content height to the available screen space. The close action cancels that run.
 
 ### Settings shell
 
-`MenuBarSettingsView` is a thin three-page shell (header / footer / routing / save / reset) driven by a `[SettingsRoute]` stack:
-- **General** (root, `SettingsGeneralPage.swift`) — permissions, target + secondary language, UI language, appearance, launch at login, pinned-note behaviour, provider toggles, hotkeys, OCR languages, cache; stats sparkline in `SettingsStatsSection.swift`
-- **AI Translation** subpage — OpenAI-compatible config (incl. Timeout, which only applies to the AI request) + prompts nav
-- **API Translation** subpage — built-in providers + future custom-HTTP placeholder
-- **Translation Prompts** sub-subpage — system + smart-explanation prompt editors
-
-When extending: prefer adding a row inside the existing General sections rather than creating a fourth page; the panel width is fixed and pages should feel like a single tool. Reset restores `defaultConfig` wholesale except the AI endpoint fields (URL, key, models).
+MenuBarSettingsView routes between the general, online, AI, preferences and glossary pages. SettingsStore persists non-sensitive preferences with UserDefaults and service access in Keychain. Do not persist launch overrides. Pass a configuration explicitly for in-memory tests. Restrict reset of all preferences to the main page with confirmation.
 
 ## Release workflow
 
@@ -124,16 +83,14 @@ Release titles are version-only (`v0.1.2`, not `v0.1.2 — feature X`). Notes ar
 
 ## Conventions worth knowing
 
-- **XML output protocol** is the contract between AI prompts and `TranslationOutputParser`. Any change to tag names (`atst-result` / `atst-item` / `atst-phonetic` / `atst-desc` / `atst-translatable`) needs synchronised updates to: parser, prompt assembly in `OpenAIProvider`, screenshot prompt in `ScreenshotVisionService`, and few-shot examples. Parser tolerates incomplete tags during streaming so users see token-by-token output.
-- **Provider classification**: `TranslationProviderID.segmentKind` distinguishes `ai` vs `api`. Cache source, UI grouping, and cache key shape all key off this — don't bypass it.
-- **Codesigning is ad-hoc** (`codesign --sign -` in `build-app.sh`). Each rebuild gets a fresh signature, so macOS TCC may reset Accessibility permission on upgrade. Users with the same bundle ID (`dev.local.atst`) keep their cache + settings across versions.
+Translations use closed atst-result and atst-item tags. Optional metadata follows the result. Only the explicit atst-no-text marker signals a screenshot without readable text. Preserve case and line structure throughout the translation pipeline.
+
 - **No hotkey via Carbon**: the global hotkey monitor is a CGEventTap (`GlobalHotKeyMonitor`), not Carbon's `RegisterEventHotKey`. The trade-off: needs Accessibility permission, but doesn't pollute the global hotkey table. The tap can't start without the grant, so `AppDelegate.promptForAccessibilityIfNeeded` shows the system prompt once per app version on launch.
-- **Prewarm on modifier press**: the tap also sees `flagsChanged`; pressing a bound hotkey's modifier triggers `prewarmAllProviders` (throttled to once per 2 min). There is deliberately no periodic prewarm timer.
-- **Launch at login** is `SMAppService.mainApp`, applied idempotently from the configuration sink; it only works from a bundled .app.
 
-## Diagnostics
+Only changes to the relevant settings reconfigure shortcuts, update login items, or prewarm an AI connection. Avoid periodic translation requests.
 
-- App logs: `/tmp/atst.log` (rotated at ~1 MB to `/tmp/atst.old.log`)
-- Last screenshot sent to AI vision: `/tmp/atst-last-screenshot.png`
-- Cache: `~/Library/Caches/dev.local.atst/translations.json`
-- Settings: `~/Library/Preferences/dev.local.atst.plist`
+## Signing and diagnostics
+
+The default package uses an ad-hoc signature. A release machine with a Developer ID Application signing identity and a preconfigured notarytool profile named atst-notary can opt into signing and notarization by setting ATST_NOTARIZE=1. Signing or notarization failures stop that build. The packaging script verifies the app inside the mounted image before release.
+
+Launch at login uses SMAppService.mainApp and requires a bundled application. Logs use OSLog under the app bundle identifier. Keep source text, responses, images, service credentials and private paths out of diagnostics. Do not attach old log files or screenshots to reports.

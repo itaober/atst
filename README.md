@@ -8,73 +8,90 @@
 
 `a`(i) · `t`ext · `s`elect · `t`ranslate
 
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#requirements)
-[![Version](https://img.shields.io/badge/version-v0.4.0-blue)](https://github.com/itaober/atst/releases/latest)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue)](https://github.com/itaober/atst/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-orange)](./LICENSE)
 
-Hit a hotkey, get a translation. Works **out of the box** with built-in Google + Microsoft adapters, and unlocks AI-grade dictionary / explanation when you bring your own model.
+Select text and press **⌥D**, capture an area with **⌥S**, or type directly from the menu bar. New installs use Google online translation by default. No account required.
 
-[简体中文](./README.zh-CN.md) · [Install](#install) · [Usage](#usage) · [Features](#features)
+[简体中文](./README.zh-CN.md) · [Install](#install) · [Usage](#usage) · [Services](#services) · [Privacy](#privacy)
 
 </div>
 
----
+## Install
 
-## Highlights
+Requires **macOS 14 or later**. The DMG is for Apple Silicon. On Intel Macs, build from source.
 
-- ⚡ **One-hotkey translation** — press `⌥D` on any selected text, anywhere in macOS, and a tooltip appears in ~200ms. `Esc` dismisses it
-- 🔁 **Reverse translation** — text that's already in your target language is translated into your secondary language instead (Chinese ⇄ English out of the box)
-- ⌨️ **Type to translate** — press `⌥D` with nothing selected and a text box appears; type or paste
-- 🖼️ **Screenshot translation** — press `⌥S`, drag a region, get the translation. On-device Vision OCR by default (fast + private + free); falls back to AI vision if you've configured one
-- 🔀 **Multi-source side-by-side** — Google and Microsoft results stack above your AI result; identical results merge into one row
-- 🧠 **AI dictionary mode** — for single words, AI providers can return multiple meanings, IPA phonetics, and a short usage explanation
-- 📌 **Pin as note** — freeze a translation into a floating sticky note for later reference
-- 💾 **Local cache** — repeat lookups hit a JSON cache, scoped per provider; configurable TTL and size cap
-- 🫧 **Native Liquid Glass** — translation tooltips and pinned notes use Liquid Glass on macOS 26+ when available, with an automatic fallback on older systems
-- 🪶 **Tiny footprint** — ~2 MB DMG, ~4 MB installed. Pure Swift/AppKit, no Electron, no Web view
-- 🌐 **Bilingual UI** — auto English / Chinese based on system language, with a manual override
-- 🆓 **Zero-config friendly** — works on a fresh install with no API keys (Google + Microsoft adapters); add an OpenAI-compatible endpoint when you want richer output
+1. Download the disk image from [GitHub Releases](https://github.com/itaober/atst/releases/latest). Drag **atst** into Applications.
+2. Open **atst** in the menu bar, choose **Try a sample**, then press Return.
+3. Enable atst in **System Settings → Privacy & Security → Accessibility** to use global shortcuts. Only screenshots require Screen Recording permission.
 
----
+The app uses an ad-hoc signature and has no Apple notarization. macOS may block it or ask you to renew permissions after an update. Check the SHA-256 on the release page and see [Apple’s instructions for opening apps](https://support.apple.com/en-us/102445).
 
-## Screenshots
+## Usage
+
+| Goal | Action |
+| --- | --- |
+| Translate a selection | Press **⌥D**. The editor opens if atst cannot read a selection. |
+| Type or paste | Choose **atst → Type or paste**. Press Return to translate or Shift + Return for a new line. |
+| Translate a screenshot | Press **⌥S** and drag, or press Space to select a window. Text recognition runs on your Mac by default. Copy or edit the original lines from the result. |
+| Correct a translation | Click the pencil to edit the text or click the language pair to change the target for one translation. Configure both directions in settings. |
+| Compare results | Turn on **Compare translations** in Online Translation. Identical results appear together. Retry just the service that failed. |
+| Refresh or pin | Refresh a cached result to translate again. A pinned note finishes its own translation and stays independent of new requests. Press Esc to dismiss the floating result. |
+| Save a term | Click the book icon. Confirm the translation and language, then add it. Exact case-sensitive matches stay on this Mac. You can undo edits. |
+
+Customize shortcuts, choose English or Chinese, switch appearance, or launch at login from the main settings panel.
 
 <details>
-<summary>Click to expand</summary>
+<summary>View the translation panel, recognised text and service settings</summary>
 
-<br />
+These offscreen renders use sample data and the Chinese interface. Window materials vary by macOS version.
 
-![Tooltip](docs/screenshots/tooltip-1.png)
+<img src="docs/screenshots/tooltip-1.png" alt="Change languages, edit, save a term, refresh or pin" width="330">
 
-![Tooltip](docs/screenshots/tooltip-2.png)
+<img src="docs/screenshots/tooltip-2.png" alt="Copy or edit recognised lines" width="490">
 
-![Settings](docs/screenshots/settings.png)
+<img src="docs/screenshots/settings.png" alt="Choose a service or compare multiple translations" width="360">
 
 </details>
 
----
+## Services
 
-## Install
+| Service | Setup |
+| --- | --- |
+| Google and Microsoft | Experimental, unofficial endpoints. Availability and rate limits vary. Only Google starts enabled on new installs. Upgrades preserve your selection. |
+| [Azure Translator](https://learn.microsoft.com/azure/ai-services/translator/text-translation/overview) | Use your own resource and region. Leave the region blank for global resources. |
+| [Google Cloud Translation Basic](https://cloud.google.com/translate/docs/basic/translating-text) | Enable the service and billing, then check your project quota. |
+| [DeepL API](https://developers.deepl.com/api-reference/translate) | Select the endpoint for your plan. Free and Pro accounts use different addresses. |
+| OpenAI-compatible services | In AI Translation, enter a service address and model, then choose **Test model**. Pronunciation, explanations and translation preferences are optional. |
 
-### Download the latest release
+New cloud integrations are off by default and may incur charges on your own account. AI and online services can run together. To translate exclusively with an installed local model, turn off Online Translation and configure a local endpoint such as Ollama at `http://localhost:11434/v1`. The model must support streaming chat and follow the output format. Image translation needs a model that accepts images. Remote addresses require HTTPS.
 
-1. Grab the latest `atst.dmg` from the [Releases page](https://github.com/itaober/atst/releases)
-2. Open the DMG and drag **atst** into your `Applications` folder
-3. Launch atst — a small **`atst`** label appears in your menu bar (top-right of the screen)
-4. On first launch atst asks for **Accessibility** permission. The global hotkeys can't work without it, so click **Open System Settings** and switch atst on under Privacy & Security → Accessibility. Skipped the dialog? Click the menu bar label and use the gear next to the permission row
-5. Optional: turn on **Launch at login** in the General settings
+## Privacy
 
-> **Heads up**: because atst is a self-signed app (no Apple Developer ID yet), the first launch may show "atst can't be opened because it is from an unidentified developer". Right-click the app → **Open** → **Open anyway**, or run `xattr -d com.apple.quarantine /Applications/atst.app` once. Every release is re-signed, so macOS may ask for Accessibility again after an upgrade.
+- **Text** — Language detection and text recognition run on your Mac. Each enabled service receives text when it has no cached translation. AI also receives your translation preferences and relevant glossary entries.
+- **Images** — A screenshot is briefly stored in a private temporary directory and removed after reading. If recognition is off or finds no text, atst shows the destination. Only **Send this once** sends the full selected image.
+- **Clipboard** — atst tries Accessibility first. Before simulating Copy, it preserves restorable formats. Protected or unsupported clipboard data leads to manual entry.
+- **Local data** — Service credentials live in macOS Keychain. Preferences and glossary entries live in app settings. Clear cached translations and daily counts separately under Storage & Activity. Turning off caching keeps existing entries.
+- **Other connections** — atst checks GitHub for updates and may preconnect to an enabled AI service. Diagnostic logs omit source text, translations, images and response bodies.
 
-### Build from source
+## Troubleshooting
 
-Requires **macOS 14+** and **Swift 5.9+** (Xcode 15 / Command Line Tools).
+- **Shortcut does nothing** — Check permissions and conflicts on the main panel. Use menu-bar input during Secure Keyboard Entry.
+- **Service unavailable** — Retry the failed row. Three consecutive failures pause automatic requests to that service for one minute. You can retry manually or choose another service.
+- **No readable text** — Check Screen Recording permission and recognition languages. Select a clearer area and review what is in the image before sending it.
+- **Incomplete AI translation** — Test the model, address and output format with a sample. Incomplete responses never enter the cache.
+
+## Build from source
+
+Use a Swift toolchain with the macOS SDK. The app uses Swift Package Manager with no third-party dependencies.
 
 ```bash
 git clone https://github.com/itaober/atst.git
 cd atst
 
 # Quick dev build
+swift test
 swift run atst
 
 # Build a packaged .app bundle (with icon + Info.plist + codesign)
@@ -85,127 +102,6 @@ open .build/atst.app
 bash Scripts/build-dmg.sh
 open .build/atst.dmg
 ```
-
----
-
-## Usage
-
-### Hotkeys
-
-| Hotkey | Action |
-|---|---|
-| `⌥D` | Translate the currently selected text — or open a text box when nothing is selected |
-| `⌥S` | Screenshot a region and translate the text it contains |
-| `Esc` | Dismiss the tooltip |
-
-Both translation hotkeys are reconfigurable in **Settings → Hotkeys**.
-
-### The translation tooltip
-
-The header shows the detected source language and the target (e.g. `English → 简体中文`). Below it you'll see one or two sections:
-
-- **Top — API results** (Google, Microsoft): fast and free, no API key required. When both return the same text they share one row
-- **Bottom — AI result** (if enabled): richer output with multiple meanings, IPA phonetics, and explanations for technical terms
-
-Each row has its own copy button. The whole tooltip is **draggable from its header** if you want to move it out of the way; `Esc` or a click outside dismisses it. Click the pin (📌) in the header to freeze it into a sticky note.
-
-If a provider fails three times in a row (blocked network, dead endpoint) its row collapses to a single line with a **Disable** button, so it stops shouting on every translation.
-
-### Reverse translation
-
-If the text you select is already in your target language, atst translates it into your **secondary language** instead — so a Chinese target still gives you English for Chinese selections. Both languages are set in General settings.
-
-### Translator settings
-
-Click the **`atst`** label in your menu bar to open the settings panel.
-
-The General page holds the target and secondary languages, launch-at-login, hotkeys, screenshot OCR and cache options, plus two translator toggles:
-
-- ☑️ **API Translation** (on by default) — Google + Microsoft. Zero config.
-- ☐ **AI Translation** (off by default) — OpenAI-compatible endpoint. Configure base URL + key + model in the AI subpage.
-
-#### AI configuration (optional)
-
-Inside **AI Translation** subpage:
-
-- **Base URL** — any OpenAI-compatible endpoint, e.g. `https://api.openai.com/v1`, `http://localhost:11434/v1` (Ollama), `https://generativelanguage.googleapis.com/v1beta/openai/` (Gemini OpenAI-compat)
-- **API Key** — kept locally in `~/Library/Preferences/dev.local.atst.plist`
-- **Translation Model** — model name to use for selection translation (e.g. `gpt-4o-mini`, `qwen2.5:7b`)
-- **Screenshot Model** — vision-capable model used when **Vision OCR** is OFF (e.g. `gpt-4o`, `claude-3.5-sonnet`)
-- **Timeout** — idle limit per AI request (Google / Microsoft use a fixed 15 s)
-- **Phonetic** — append IPA to single-word lookups
-- **Smart Explanation** — add a dictionary-style explanation block (idioms, proper-noun definitions, etc.)
-- **Translation Prompts** — fully editable system + smart-explanation prompts
-
-#### Screenshot OCR settings
-
-The **Screenshot** section in the General page controls how `⌥S` works:
-
-- ☑️ **Use Vision OCR** (on by default) — recognise text on-device with macOS Vision (no AI needed!), then translate via the selected providers
-- ☐ **Use Vision OCR** OFF — send the screenshot directly to your AI vision model
-
-Add or remove recognition languages from the chip row below. Default: Simplified Chinese + English + Japanese.
-
----
-
-## Features
-
-### Translation providers
-
-| Provider | Key required | Free | Streaming | Multi-meaning | Phonetic | Explanation |
-|---|---|---|---|---|---|---|
-| Google (built-in) | ❌ | ✅ | — | ❌ | ❌ | ❌ |
-| Microsoft (built-in) | ❌ | ✅ | — | ❌ | ❌ | ❌ |
-| OpenAI-compatible | ✅ | depends | ✅ | ✅ | ✅ | ✅ |
-
-### Other goodies
-
-- **Smart tooltip placement** — Web-style flip algorithm; tooltip never gets pushed off-screen or covers your selection
-- **Adaptive glass surface** — native Liquid Glass on macOS 26+ with Swift 6.2+ builds; older macOS versions keep the AppKit `NSVisualEffectView` tooltip material
-- **Cache stats** — see how many entries are cached and how much disk they're using, with a one-click clear button
-- **Untranslatable detection** — proper nouns / brands / misspellings get a 🔘 marker and skip the cache
-- **Theme** — Auto / Light / Dark, applied app-wide
-
----
-
-## Requirements
-
-- macOS **14.0** (Sonoma) or later
-- **Apple Silicon** — the release DMG is built for arm64 only. Intel Macs: build from source (see above)
-- A handful of MB of disk for the local cache
-- For AI features: any OpenAI-compatible endpoint (paid or local-LLM)
-
----
-
-## Privacy
-
-- atst is a **local app**. No telemetry, no analytics, no crash reporters.
-- Translation providers (Google, Microsoft, your AI endpoint) receive only the text you trigger a translation for. Language detection for the tooltip header and reverse translation runs on-device.
-- Network activity beyond translations: one request to `api.github.com` per launch (at most every 4 h) to check for a newer release, and a small connection-warming request to each enabled provider when you press a hotkey's modifier key.
-- Cache lives at `~/Library/Caches/dev.local.atst/translations.json`. Settings live at `~/Library/Preferences/dev.local.atst.plist`. Delete either at any time.
-- A diagnostic log is written to `/tmp/atst.log`; it includes the first characters of translated text. Delete it whenever you like.
-
----
-
-## Troubleshooting
-
-- **Hotkeys do nothing** — Accessibility isn't granted (menu bar label → Permissions shows an orange dot), or another app has turned on macOS Secure Keyboard Entry (1Password autofill, Terminal with that option on, a focused password field); settings shows a warning while that's the case.
-- **Screenshot translation produces nothing** — check Screen Recording permission, then open `/tmp/atst-last-screenshot.png` to see what was captured.
-- **Reporting a bug** — attach `/tmp/atst.log` (rotates at ~1 MB to `/tmp/atst.old.log`).
-- **Scripting the AI config** — these environment variables override the saved settings for one run: `ATST_AI_BASE_URL`, `ATST_API_KEY`, `ATST_TEXT_MODEL`, `ATST_SCREENSHOT_MODEL`, `ATST_TARGET_LANGUAGE`.
-
----
-
-## Roadmap
-
-Things on the radar (open an issue if you'd like to vote one up):
-
-- [ ] Custom HTTP translation providers (template-driven; bring your own DeepL / Lingva / Libretranslate)
-- [ ] Translation history with full-text search
-- [ ] Universal (Intel + Apple Silicon) release binary
-- [ ] Apple Notarization + proper code signing (no more right-click → Open)
-
----
 
 ## License
 
