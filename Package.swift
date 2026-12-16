@@ -14,6 +14,7 @@ let package = Package(
         .executableTarget(
             name: "atst",
             path: "Sources/atst"
-        )
+        ),
+        .testTarget(name: "atstTests", dependencies: ["atst"])
     ]
 )
