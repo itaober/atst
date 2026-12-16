@@ -1,5 +1,9 @@
 import Foundation
 
+enum TranslationInput {
+    static let maxBytes = 256_000
+}
+
 /// Stable identifier for a translation provider. Doubles as a cache key
 /// segment and a settings-persistence key.
 enum TranslationProviderID: String, Codable, CaseIterable, Hashable {
@@ -9,23 +13,10 @@ enum TranslationProviderID: String, Codable, CaseIterable, Hashable {
     case google
     /// Built-in Microsoft Translator adapter (unofficial edge endpoint).
     case microsoft
-}
-
-/// Whether the provider is "AI" (rich, configurable, model-bound) or "API"
-/// (flat string, built-in, free). Drives top-level segment grouping in the
-/// tooltip and settings.
-enum TranslationSegmentKind: String, Codable, Equatable {
-    case ai
-    case api
-}
-
-extension TranslationProviderID {
-    var segmentKind: TranslationSegmentKind {
-        switch self {
-        case .ai: return .ai
-        case .google, .microsoft: return .api
-        }
-    }
+    case azure
+    case googleCloud
+    case deepL
+    case glossary
 }
 
 /// Single emission of a `TranslationProvider.translate(...)` stream.
@@ -42,10 +33,6 @@ struct TranslationProviderEmission: Equatable {
     var isFinal: Bool
 }
 
-/// Common protocol implemented by `OpenAIProvider`, `GoogleProvider`, and
-/// `MicrosoftProvider`. Everything that translates text in atst goes through
-/// this so the ViewModel and cache layer don't have to special-case per
-/// backend.
 protocol TranslationProvider: Sendable {
     /// Stable identifier — drives cache keys and UI badges.
     var id: TranslationProviderID { get }

@@ -1,27 +1,6 @@
 import Foundation
 
-/// Unofficial Microsoft Translator edge endpoint adapter. Same two-step
-/// flow the Edge browser's built-in translator uses: fetch a short-lived
-/// JWT, then call the translate endpoint with the JWT as both the `Bearer`
-/// auth header and the `Ocp-Apim-Subscription-Key`. No user key required.
-///
-/// Stability tradeoff: same as Google — unofficial, may break or be
-/// rate-limited; we surface clean errors when it does.
-///
-/// Step 1 (token):
-///   GET https://edge.microsoft.com/translate/auth
-///   → "<jwt>" (raw text response body)
-///
-/// Step 2 (translate):
-///   POST https://api-edge.cognitive.microsofttranslator.com/translate
-///     ?from=<from>&to=<to>&api-version=3.0&textType=plain
-///   Headers:
-///     Authorization: Bearer <token>
-///     Ocp-Apim-Subscription-Key: <token>
-///     Content-Type: application/json
-///   Body: [{"Text":"<line 1>"}, {"Text":"<line 2>"}, …]
-///   → [{"translations":[{"text":"<translated>","to":"<to>"}]}, …]
-struct MicrosoftProvider: TranslationProvider {
+struct MicrosoftProvider: OnlineTranslation {
     let id: TranslationProviderID = .microsoft
     let displayName: String = "Microsoft"
     let modelHint: String? = nil
@@ -30,54 +9,26 @@ struct MicrosoftProvider: TranslationProvider {
     private let authEndpoint = URL(string: "https://edge.microsoft.com/translate/auth")!
     private let translateBase = "https://api-edge.cognitive.microsofttranslator.com/translate"
 
-    /// Prewarm by triggering a token fetch — keeps both the auth host and
-    /// (via subsequent requests) the translate host warm. Idempotent because
-    /// the token manager caches.
-    static func prewarm() {
-        Task.detached(priority: .utility) {
-            _ = try? await MicrosoftAuthToken.shared.token()
-        }
-    }
+    let maxLines = 100
+    let maxBytes = 8_000
 
-    func translate(text: String) -> AsyncThrowingStream<TranslationProviderEmission, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let emission = try await performTranslate(text: text)
-                    try Task.checkCancellation()
-                    continuation.yield(emission)
-                    continuation.finish()
-                } catch is CancellationError {
-                    continuation.finish(throwing: CancellationError())
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
-    }
-
-    private func performTranslate(text: String) async throws -> TranslationProviderEmission {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw AppError.emptyTranslation }
-        let toCode = LanguageCode.bcp47(from: targetLanguage) ?? "en"
-
-        // One-shot retry on 401 — token may have expired between our last
-        // fetch and this request despite our buffer.
+    func translate(lines: [String]) async throws -> [String] {
+        guard let language = LanguageCode.bcp47(from: targetLanguage) else { throw invalidResponse }
+        let toCode = LanguageCode.withScript(language)
         do {
-            return try await translateOnce(text: text, target: toCode, forceRefresh: false)
+            return try await translateOnce(lines: lines, target: toCode, forceRefresh: false)
         } catch let error as MicrosoftAuthError where error == .unauthorized {
             AppLogger.log("microsoft 401, retrying with fresh token")
-            return try await translateOnce(text: text, target: toCode, forceRefresh: true)
+            return try await translateOnce(lines: lines, target: toCode, forceRefresh: true)
         }
     }
 
-    private func translateOnce(text: String, target: String, forceRefresh: Bool) async throws -> TranslationProviderEmission {
+    private func translateOnce(lines: [String], target: String, forceRefresh: Bool) async throws -> [String] {
         let token: String
         do {
             token = try await MicrosoftAuthToken.shared.token(forceRefresh: forceRefresh)
         } catch {
-            throw AppError.providerUnavailable(name: "Microsoft", detail: "auth: \(error.localizedDescription)")
+            throw AppError.providerUnavailable(name: "Microsoft", detail: L.pick("Try again later.", "请稍后重试。"))
         }
 
         var components = URLComponents(string: translateBase)!
@@ -88,13 +39,8 @@ struct MicrosoftProvider: TranslationProvider {
             URLQueryItem(name: "textType", value: "plain")
         ]
         guard let url = components.url else {
-            throw AppError.providerRequestFailed(name: "Microsoft", detail: "failed to build URL")
+            throw invalidResponse
         }
-
-        // One array entry per non-blank line so the source's line /
-        // paragraph structure survives — see `LineBatch`.
-        let batch = LineBatch(text: text)
-        let payloadLines = batch.payload
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -103,69 +49,32 @@ struct MicrosoftProvider: TranslationProvider {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue(token, forHTTPHeaderField: "Ocp-Apim-Subscription-Key")
         request.httpBody = try JSONSerialization.data(
-            withJSONObject: payloadLines.map { ["Text": $0] },
+            withJSONObject: lines.map { ["Text": $0] },
             options: []
         )
 
         let started = Date()
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await TranslationHTTP.session.data(for: request)
         } catch let urlError as URLError {
-            throw AppError.providerUnavailable(name: "Microsoft", detail: "\(urlError.localizedDescription)")
+            if urlError.code == .cancelled { throw CancellationError() }
+            throw AppError.providerUnavailable(name: displayName, detail: L.pick("Check your connection and try again.", "请检查网络后重试。"))
         }
         guard let http = response as? HTTPURLResponse else {
-            throw AppError.providerRequestFailed(name: "Microsoft", detail: "returned an unrecognised response")
+            throw invalidResponse
         }
         let latency = Int(Date().timeIntervalSince(started) * 1000)
         AppLogger.log("microsoft translate status=\(http.statusCode) bytes=\(data.count) latencyMs=\(latency)")
 
         if http.statusCode == 401 { throw MicrosoftAuthError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
-            let preview = String(data: data.prefix(400), encoding: .utf8) ?? "<binary>"
-            throw AppError.providerRequestFailed(name: "Microsoft", detail: "HTTP \(http.statusCode): \(preview)")
+            throw AppError.providerRequestFailed(name: displayName, detail: "HTTP \(http.statusCode)")
         }
-
-        let translatedLines = try parseResponse(data: data)
-        guard let translated = batch.merge(translatedLines) else {
-            throw AppError.providerRequestFailed(name: "Microsoft", detail: "line count mismatch (sent \(payloadLines.count), got \(translatedLines.count))")
-        }
-        guard !translated.isEmpty else { throw AppError.emptyTranslation }
-        let untranslatable = looksUntranslatable(source: text, result: translated)
-        let output = TranslationOutput(
-            result: translated,
-            items: [translated],
-            phonetic: nil,
-            description: nil,
-            untranslatable: untranslatable
-        )
-        return TranslationProviderEmission(output: output, raw: translated, isFinal: true)
-    }
-
-    /// Response is one element per request entry:
-    ///   [{"translations":[{"text":"…","to":"…"}]}, …]
-    private func parseResponse(data: Data) throws -> [String] {
-        let json = try JSONSerialization.jsonObject(with: data, options: [])
-        guard let array = json as? [[String: Any]] else {
-            throw AppError.providerRequestFailed(name: "Microsoft", detail: "unexpected response shape")
-        }
-        return try array.map { entry in
-            guard let translations = entry["translations"] as? [[String: Any]],
-                  let text = translations.first?["text"] as? String else {
-                throw AppError.providerRequestFailed(name: "Microsoft", detail: "unexpected response shape")
-            }
-            return text
-        }
-    }
-
-    private func looksUntranslatable(source: String, result: String) -> Bool {
-        let normSource = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let normResult = result.lowercased()
-        return !normSource.isEmpty && normSource == normResult
+        guard !data.isEmpty, data.count < 4_000_000 else { throw invalidResponse }
+        return try TextTranslations.decode(data)
     }
 }
-
-// MARK: - Token manager
 
 enum MicrosoftAuthError: Error, Equatable {
     case unauthorized
@@ -202,7 +111,7 @@ actor MicrosoftAuthToken {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(for: request)
+            (data, response) = try await TranslationHTTP.session.data(for: request)
         } catch {
             throw MicrosoftAuthError.fetchFailed(error.localizedDescription)
         }

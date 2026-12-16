@@ -97,7 +97,8 @@ struct OpenAIProvider: TranslationProvider {
 
     private func sourceMessage(for text: String) -> String {
         var message = SourceMessage(source: text)
-        for term in configuration.glossary where term.targetLanguage == configuration.targetLanguage {
+        let target = LanguageCode.bcp47(from: configuration.targetLanguage)
+        for term in configuration.glossary where term.id.language == target {
             if Self.includes(term.source, in: text) {
                 message.terms[term.source] = term.translation
             }
