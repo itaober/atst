@@ -7,7 +7,7 @@
 macOS 菜单栏翻译工具。划词、截图、手动输入，装好就能用，无需注册。
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#安装)
-[![Version](https://img.shields.io/badge/version-v0.6.1-blue)](https://github.com/itaober/atst/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.7.0-blue)](https://github.com/itaober/atst/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-orange)](./LICENSE)
 
 **[下载 atst.dmg](https://github.com/itaober/atst/releases/latest/download/atst.dmg)** · [English](./README.md) · [更新](#更新) · [使用](#使用) · [隐私](#隐私)
@@ -36,11 +36,12 @@ macOS 菜单栏翻译工具。划词、截图、手动输入，装好就能用�
 
 ## 更新
 
-从 **v0.6.0** 起，atst 会在启动或打开菜单时从 GitHub 检查更新。无需登录 GitHub 或配置签名。
+从 **v0.7.0** 起，atst 启动时会从 GitHub 检查一次更新，运行期间每小时检查一次。你也可以随时手动检查，无需登录 GitHub 或配置签名。
 
 | 你看到的入口 | 怎么更新 |
 | --- | --- |
-| 菜单栏 **atst → 更新** | 点一次，左侧圆环显示进度。atst 自动下载、验证、安装并重启，保留设置和术语表。 |
+| 菜单栏 **atst → 更新** | 点「更新」后，atst 才会下载、验证、安装并重启。左侧圆环显示进度，设置和术语表会保留。 |
+| v0.6.0 没看到「更新」 | 退出并重新打开 atst 可立即检查，也可以在距上次检查满 4 小时后打开菜单。 |
 | 点「新版」跳到 GitHub（v0.5.0 及更早版本） | 退出 atst，按[安装步骤](#安装)手动升级一次。在访达选「替换」后重新打开，之后就能在应用内更新。 |
 
 下载或验证失败会保留当前版本。升级后，macOS 可能要求重新授权。

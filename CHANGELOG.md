@@ -6,8 +6,9 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
-## v0.6.1
+## v0.7.0
 
+- atst checks for updates on launch and every hour while it’s running. You can also check at any time. atst downloads the update, installs it, and restarts only after you click **Update**.
 - Google Translate now sends each line separately in a batch, so blank lines stay in place.
 - Microsoft Translator now uses a new endpoint that fixes the 404 error. Both services keep your existing settings.
 
