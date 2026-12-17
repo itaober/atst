@@ -44,4 +44,18 @@ final class AnchorTests: XCTestCase {
         let small = NSRect(x: 200, y: 300, width: 240, height: 120)
         XCTAssertEqual(PopoverPlacement.anchorRect(for: .rect(small), mouse: mouse, visible: visible), small)
     }
+
+    func testSideStaysBelowUnlessItIsCramped() {
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let roomy = PopoverPlacement.side(anchor: NSRect(x: 100, y: 400, width: 80, height: 18), visible: visible)
+        XCTAssertEqual(roomy.edge, .minY)
+        XCTAssertEqual(roomy.maxContentHeight, 368)
+
+        let lowButEnough = PopoverPlacement.side(anchor: NSRect(x: 100, y: 380, width: 80, height: 18), visible: visible)
+        XCTAssertEqual(lowButEnough.edge, .minY)
+
+        let cramped = PopoverPlacement.side(anchor: NSRect(x: 100, y: 150, width: 80, height: 18), visible: visible)
+        XCTAssertEqual(cramped.edge, .maxY)
+        XCTAssertEqual(cramped.maxContentHeight, 675)
+    }
 }

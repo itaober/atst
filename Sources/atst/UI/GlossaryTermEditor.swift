@@ -1,18 +1,45 @@
 import SwiftUI
 
 struct GlossaryTermEditor: View {
+    /// Settings keeps the actions beside the language menu. The popover lines
+    /// labels up with its left edge and ends on a row of actions, like its editor.
+    enum Style { case settings, popover }
+
     @Binding var source: String
     @Binding var translation: String
     @Binding var target: String
     let saved: [GlossaryEntry]
     var editing: GlossaryEntry.ID? = nil
     var focusesTranslation = false
+    var style: Style = .settings
     var onCancel: (() -> Void)? = nil
     let onSave: (_ term: GlossaryEntry, _ isUpdate: Bool) -> Void
 
     @FocusState private var translationFocused: Bool
 
     var body: some View {
+        switch style {
+        case .settings:
+            fields
+                .controlSize(.small)
+                .font(.system(size: 12))
+        case .popover:
+            VStack(alignment: .leading, spacing: 12) {
+                fields
+                HStack(spacing: 8) {
+                    Spacer()
+                    if let onCancel {
+                        Button(L.pick("Cancel", "取消"), action: onCancel)
+                    }
+                    saveButton
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .font(.system(size: 13))
+        }
+    }
+
+    private var fields: some View {
         Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
             GridRow {
                 label(L.pick("Term", "原文"))
@@ -36,11 +63,12 @@ struct GlossaryTermEditor: View {
                     .labelsHidden()
                     .fixedSize()
                     Spacer(minLength: 0)
-                    if let onCancel {
-                        Button(L.pick("Cancel", "取消"), action: onCancel)
+                    if style == .settings {
+                        if let onCancel {
+                            Button(L.pick("Cancel", "取消"), action: onCancel)
+                        }
+                        saveButton
                     }
-                    Button(isUpdate ? L.pick("Update", "更新译法") : L.pick("Add", "添加"), action: submit)
-                        .disabled(!canSave)
                 }
             }
             if let problem {
@@ -53,19 +81,22 @@ struct GlossaryTermEditor: View {
             }
         }
         .textFieldStyle(.roundedBorder)
-        .controlSize(.small)
-        .font(.system(size: 12))
         .onAppear {
             guard focusesTranslation else { return }
             DispatchQueue.main.async { translationFocused = true }
         }
     }
 
+    private var saveButton: some View {
+        Button(isUpdate ? L.pick("Update", "更新译法") : L.pick("Add", "添加"), action: submit)
+            .disabled(!canSave)
+    }
+
     private func label(_ text: String) -> some View {
         Text(text)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            .gridColumnAlignment(.trailing)
+            .gridColumnAlignment(style == .settings ? .trailing : .leading)
     }
 
     private var targets: [String] {

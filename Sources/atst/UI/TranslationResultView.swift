@@ -18,6 +18,10 @@ struct TranslationResultView: View {
     @State private var showLines = false
     @FocusState private var inputFocused: Bool
 
+    /// Pinning lines the note's rows up with the popover's, so both sides
+    /// share where the first row starts.
+    static let contentInset = Metric.inset
+
     private enum Metric {
         static let inset: CGFloat = 16
         static let spacing: CGFloat = 12
@@ -43,9 +47,10 @@ struct TranslationResultView: View {
                 }
             }
             .frame(width: preferredTooltipWidth - Metric.inset * 2)
+            // Inside the clip, so hover backgrounds that reach into the inset stay whole.
+            .padding(Metric.inset)
         }
         .animation(glide, value: page)
-        .padding(Metric.inset)
         .modifier(GlidingFrame(width: preferredTooltipWidth))
         .animation(glide, value: preferredTooltipWidth)
         .fixedSize(horizontal: false, vertical: true)
@@ -526,16 +531,6 @@ private struct GlossaryForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            GlossaryTermEditor(
-                source: $source, translation: $translation, target: $target,
-                saved: saved, focusesTranslation: true, onCancel: cancel
-            ) { term, _ in
-                do {
-                    try save(term)
-                } catch {
-                    failure = (error as? SettingsError)?.errorDescription ?? L.pick("Unable to save the term", "术语保存失败")
-                }
-            }
             Text(failure ?? L.pick(
                 "Translating just this term shows your version at once. In a sentence, only AI translation follows it.",
                 "以后单独翻译这个词，会直接显示你的译法；出现在句子里时，只有 AI 翻译会照用。"
@@ -543,6 +538,17 @@ private struct GlossaryForm: View {
             .font(.system(size: 11))
             .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
             .fixedSize(horizontal: false, vertical: true)
+            GlossaryTermEditor(
+                source: $source, translation: $translation, target: $target,
+                saved: saved, focusesTranslation: true, style: .popover, onCancel: cancel
+            ) { term, _ in
+                do {
+                    try save(term)
+                } catch {
+                    failure = (error as? SettingsError)?.errorDescription ?? L.pick("Unable to save the term", "术语保存失败")
+                }
+            }
+            .padding(.top, 4)
         }
     }
 }

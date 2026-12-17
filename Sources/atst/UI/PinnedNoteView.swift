@@ -22,24 +22,38 @@ struct PinnedNoteView: View {
         self.onSize = onSize
     }
 
+    private enum Metric {
+        static let glassInset: CGFloat = 5
+        static let horizontalPadding: CGFloat = 11
+        static let verticalPadding: CGFloat = 8
+        static let headerHeight: CGFloat = 22
+        static let spacing: CGFloat = 6
+    }
+
+    /// Where the first row of content starts, from the window's top-left.
+    static let contentOffset = CGSize(
+        width: Metric.glassInset + Metric.horizontalPadding,
+        height: Metric.glassInset + Metric.verticalPadding + Metric.headerHeight + Metric.spacing
+    )
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Metric.spacing) {
             header
             SmoothHeight {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) { content }
+                    VStack(alignment: .leading, spacing: 10) { content }
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: max(75, layout.maxContentHeight - 48))
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Metric.horizontalPadding)
+        .padding(.vertical, Metric.verticalPadding)
         .frame(width: TooltipSizing.preferredWidth(forSource: run.state.sourceText), alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(AdaptiveGlassSurface(cornerRadius: 10, border: .accent))
-        .padding(5)
+        .padding(Metric.glassInset)
         .readSize(onSize)
         .onChange(of: run.state.currentOutput.untranslatable, initial: true) { _, keepSource in
             if keepSource { expanded = true }
@@ -59,6 +73,7 @@ struct PinnedNoteView: View {
                 .padding(.trailing, -1)
         }
         .font(.system(size: 11, weight: .medium))
+        .frame(height: Metric.headerHeight)
         .background(WindowDragHandle())
     }
 

@@ -84,7 +84,8 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         let mouse = NSEvent.mouseLocation
         let visible = PopoverPlacement.visibleFrame(around: mouse)
         let rect = PopoverPlacement.anchorRect(for: anchor, mouse: mouse, visible: visible)
-        tooltipLayout.maxContentHeight = PopoverPlacement.maxContentHeight(anchor: rect, visible: visible)
+        let side = PopoverPlacement.side(anchor: rect, visible: visible)
+        tooltipLayout.maxContentHeight = side.maxContentHeight
         ensureSized()
 
         if popover.isShown {
@@ -94,7 +95,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         anchorWindow.setFrame(rect, display: false)
         anchorWindow.orderFrontRegardless()
         popover.animates = true
-        popover.show(relativeTo: anchorWindow.anchorView.bounds, of: anchorWindow.anchorView, preferredEdge: .minY)
+        popover.show(relativeTo: anchorWindow.anchorView.bounds, of: anchorWindow.anchorView, preferredEdge: side.edge)
         configurePopoverWindow()
         startDismissalMonitors()
     }
@@ -185,16 +186,18 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         guard popover.isShown, let window = popoverWindow, let run = viewModel.takePinnedRun() else { return }
         let content = hostingController.view
         let frame = window.convertToScreen(content.convert(content.bounds, to: nil))
-        // The note draws its glass 5pt inside its own frame.
-        let originTopLeft = NSPoint(x: frame.minX - 5, y: frame.maxY + 5)
+        let inset = TranslationResultView.contentInset
+        let offset = PinnedNoteView.contentOffset
+        let originTopLeft = NSPoint(x: frame.minX + inset - offset.width, y: frame.maxY - inset + offset.height)
         let note = PinnedNoteController(run: run, configuration: viewModel.configuration)
         note.onUserClose = { [weak self, weak note] in
             guard let self, let note else { return }
             self.noteControllers.removeAll { $0 === note }
         }
         noteControllers.append(note)
+        // The note appears under the popover with its rows where the popover's
+        // were, and the popover fades out on top, so only the frame changes.
         note.show(at: originTopLeft)
-
         close()
     }
 
@@ -304,10 +307,18 @@ enum PopoverPlacement {
         }
     }
 
-    /// Room on the roomier side of the anchor, less the arrow and a margin.
-    static func maxContentHeight(anchor: NSRect, visible: NSRect) -> CGFloat {
-        let room = max(anchor.minY - visible.minY, visible.maxY - anchor.maxY)
-        return max(120, room - 28)
+    /// Below the text has room for most results at this height.
+    static let comfortableHeight: CGFloat = 360
+
+    /// The side is chosen once per query. AppKit moves a popover to the other
+    /// side whenever its content stops fitting, so loading, result and editor
+    /// would jump between sides; the content is capped to the room on the
+    /// chosen side, less the arrow and a margin, and scrolls instead.
+    static func side(anchor: NSRect, visible: NSRect) -> (edge: NSRectEdge, maxContentHeight: CGFloat) {
+        let below = anchor.minY - visible.minY
+        let above = visible.maxY - anchor.maxY
+        let opensBelow = below >= comfortableHeight || below >= above
+        return (opensBelow ? .minY : .maxY, max(120, (opensBelow ? below : above) - 32))
     }
 
     private static func line(at point: NSPoint) -> NSRect {
@@ -440,13 +451,7 @@ private final class PinnedNoteController {
         let frame = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
         panel.setFrame(frame, display: true)
         updateHeight()
-        panel.alphaValue = 0
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-        }
     }
 
     /// Re-applies the Spaces-following collection behavior. Called when
