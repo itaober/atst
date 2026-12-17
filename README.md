@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Resources/AppIconSource.png" alt="" width="88" height="88">
+<img src="docs/icon.png" alt="" width="88" height="88">
 
 # atst
 
