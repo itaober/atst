@@ -2,29 +2,6 @@ import XCTest
 @testable import atst
 
 final class UpdateLifecycleTests: XCTestCase {
-    func testAccessibilityIsOfferedOnlyOnceEvenAfterAnUpdate() throws {
-        let suite = "atst.launch-test." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        XCTAssertTrue(PermissionChecker.shouldRequestAccessibilityOnLaunch(defaults: defaults, isTrusted: false))
-        XCTAssertFalse(PermissionChecker.shouldRequestAccessibilityOnLaunch(defaults: defaults, isTrusted: false))
-        defaults.set("v0.5.0", forKey: "atst.accessibilityPromptedVersion")
-        XCTAssertFalse(PermissionChecker.shouldRequestAccessibilityOnLaunch(defaults: defaults, isTrusted: false))
-    }
-
-    func testExistingSettingsOrPriorGrantDoNotTriggerAnotherPrompt() throws {
-        let suite = "atst.upgrade-test." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        XCTAssertFalse(PermissionChecker.shouldRequestAccessibilityOnLaunch(defaults: defaults, isTrusted: true))
-        XCTAssertFalse(PermissionChecker.shouldRequestAccessibilityOnLaunch(defaults: defaults, isTrusted: false))
-        defaults.removePersistentDomain(forName: suite)
-        defaults.set(Data(), forKey: AppConfiguration.storageKey)
-        XCTAssertFalse(PermissionChecker.shouldRequestAccessibilityOnLaunch(defaults: defaults, isTrusted: false))
-    }
-
     func testRelaunchWaitsForAllProvidersAndUnsubmittedInput() {
         let partial = SegmentState.streaming(raw: "", output: .empty)
         let done = SegmentState.success(output: .empty, latencyMs: nil, fromCache: false, cacheInfo: nil)

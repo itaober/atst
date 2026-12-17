@@ -69,6 +69,8 @@ ditto "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$FRAM
 cp "$SPARKLE/LICENSE" "$RESOURCES_DIR/Sparkle-LICENSE.txt"
 cp "$BUILD_DIR/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+ditto "$BUILD_DIR/PermissionFlow_PermissionFlow.bundle" "$RESOURCES_DIR/PermissionFlow_PermissionFlow.bundle"
+cp "$ROOT_DIR/.build/checkouts/PermissionFlow/LICENSE" "$RESOURCES_DIR/PermissionFlow-LICENSE.txt"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

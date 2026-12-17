@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import Combine
-import ServiceManagement
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -21,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         },
         onDismiss: { [weak self] in
             self?.cancelInput()
+        },
+        onGrantPermission: { [weak self] permission in
+            self?.grant(permission)
         }
     )
     private lazy var statusBarController = StatusBarController(
@@ -34,26 +36,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let screenshotProvider = ScreenshotProvider()
     private let hotKeyMonitor = GlobalHotKeyMonitor()
     private var cancellables = Set<AnyCancellable>()
-    private var accessibilityWatchTimer: Timer?
-    private var didLogMissingPermission = false
     private var inputTask: Task<Void, Never>?
-    private var waitingForSelection = false
+    private var waitingForSelection = false { didSet { updateEscape() } }
+    private var panelDismissible = false { didSet { updateEscape() } }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // AppKit's tooltip delay in milliseconds, for atst only. The icon-only
         // header buttons need their names sooner than the system default.
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 500])
+        LoginItem.turnOnForNewInstall()
         NSApp.setActivationPolicy(.accessory)
         hotKeyMonitor.onEscape = { [weak self] in
-            guard let self else { return false }
-            if self.panelController.closeIfVisible() { return true }
-            guard self.waitingForSelection else { return false }
+            guard let self, !self.panelController.closeIfVisible(), self.waitingForSelection else { return }
             self.cancelInput()
-            return true
         }
-        hotKeyMonitor.isRecordingShortcut = { [weak self] in
-            self?.settingsStore.recordingShortcut == true
+        panelController.onDismissibleChange = { [weak self] dismissible in
+            self?.panelDismissible = dismissible
         }
+        settingsStore.$recordingShortcut
+            .sink { [weak self] recording in self?.hotKeyMonitor.setSuspended(recording) }
+            .store(in: &cancellables)
         var previous: AppConfiguration?
         settingsStore.$configuration
             .sink { [weak self] configuration in
@@ -62,14 +64,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
         _ = statusBarController
-        promptForAccessibilityIfNeeded()
-        startAccessibilityWatch()
-        updateChecker.canRelaunch = { [weak self] in
-            guard let self else { return false }
-            if let task = self.inputTask, !task.isCancelled { return false }
-            return !self.panelController.hasUnfinishedWork
-        }
+        updateChecker.canRelaunch = { [weak self] in self?.canRelaunch() ?? false }
         updateChecker.startAutomaticChecks()
+        PermissionGuide.shared.canRelaunch = { [weak self] in self?.canRelaunch() ?? false }
+        PermissionGuide.shared.resume { [weak self] in self?.translateSelection() }
+    }
+
+    private func canRelaunch() -> Bool {
+        if let task = inputTask, !task.isCancelled { return false }
+        return !panelController.hasUnfinishedWork
     }
 
     private func apply(_ configuration: AppConfiguration, replacing previous: AppConfiguration?) {
@@ -82,40 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if previous?.textHotKey != configuration.textHotKey || previous?.screenshotHotKey != configuration.screenshotHotKey {
             configureHotKeys(configuration)
-            ensureHotKeyMonitorRunning()
         }
         if previous?.cacheEnabled != configuration.cacheEnabled || previous?.cacheTTLDays != configuration.cacheTTLDays ||
             previous?.cacheMaxEntries != configuration.cacheMaxEntries {
             applyCacheSettings(configuration)
-        }
-        if previous?.launchAtLogin != configuration.launchAtLogin {
-            applyLaunchAtLogin(configuration.launchAtLogin)
         }
         if configuration.aiEnabled && (previous?.aiEnabled != true || previous?.baseURL != configuration.baseURL) {
             OpenAICompatibleClient.prewarm(configuration: configuration)
         }
         if configuration.screenshotUseVisionOCR && previous?.screenshotUseVisionOCR != true {
             VisionOCRService.prewarm()
-        }
-    }
-
-    /// Sync the login-item registration with the setting. Idempotent: only
-    /// touches SMAppService when the desired state differs from the current
-    /// one, so every unrelated settings save doesn't hit the service.
-    private func applyLaunchAtLogin(_ enabled: Bool) {
-        let service = SMAppService.mainApp
-        let registered = service.status == .enabled || service.status == .requiresApproval
-        guard enabled != registered else { return }
-        do {
-            if enabled {
-                try service.register()
-            } else {
-                try service.unregister()
-            }
-            AppLogger.log("launch at login \(enabled ? "registered" : "unregistered") status=\(service.status.rawValue)")
-        } catch {
-            // Expected for `swift run` builds (no bundle to register).
-            AppLogger.log("Could not update login item")
         }
     }
 
@@ -147,8 +126,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         AppLogger.log("atst terminating")
         updateChecker.stopAutomaticChecks()
-        accessibilityWatchTimer?.invalidate()
-        accessibilityWatchTimer = nil
         cancelInput()
         viewModel.cancelTranslation()
         hotKeyMonitor.stop()
@@ -208,9 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBarController.close()
         startInput(waitingForSelection: false) { [weak self] in
             guard let self else { return }
-            guard PermissionChecker.isScreenRecordingTrusted || CGRequestScreenCaptureAccess() else {
-                throw AppError.screenRecordingPermissionRequired
-            }
+            guard PermissionChecker.isScreenRecordingTrusted else { throw AppError.screenRecordingPermissionRequired }
             let capture = try await self.screenshotProvider.captureInteractiveScreenshot()
             try Task.checkCancellation()
             let anchor = capture.recognisedRect.map(FloatingPanelAnchor.rect) ?? .point(capture.anchorPoint)
@@ -269,48 +244,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
     }
 
-    private func promptForAccessibilityIfNeeded() {
-        guard PermissionChecker.shouldRequestAccessibilityOnLaunch(
-            defaults: .standard, isTrusted: PermissionChecker.isAccessibilityTrusted
-        ) else { return }
-        PermissionChecker.requestAccessibility()
-        statusBarController.openSettings()
+    private func updateEscape() {
+        hotKeyMonitor.setEscapeEnabled(panelDismissible || waitingForSelection)
     }
 
-    /// Attempt to bring up the global hotkey tap. Silent — if it fails
-    /// (most commonly because Accessibility is not granted), we log once
-    /// and return. The user discovers the issue through the permissions
-    /// section of the settings panel, which is the canonical place to
-    /// manage grants.
-    private func ensureHotKeyMonitorRunning() {
-        if hotKeyMonitor.start() {
-            didLogMissingPermission = false
-            return
+    /// After Accessibility is granted, the selection the user wanted
+    /// translated is still there in the app they come back to.
+    private func grant(_ permission: Permission) {
+        PermissionGuide.shared.open(permission) { [weak self] in
+            self?.translateSelection()
         }
-
-        if !didLogMissingPermission {
-            AppLogger.log("hotkey monitor unavailable; accessibility permission required")
-            didLogMissingPermission = true
-        }
-    }
-
-    private func startAccessibilityWatch() {
-        accessibilityWatchTimer?.invalidate()
-        let timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if !PermissionChecker.isAccessibilityTrusted {
-                    if self.hotKeyMonitor.eventTap != nil { self.hotKeyMonitor.stop() }
-                    return
-                }
-                self.hotKeyMonitor.reenableIfNeeded()
-                if self.hotKeyMonitor.eventTap == nil {
-                    self.ensureHotKeyMonitorRunning()
-                }
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        accessibilityWatchTimer = timer
     }
 
     private func configureMainMenu() {

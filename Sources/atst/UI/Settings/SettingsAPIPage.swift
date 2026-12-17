@@ -68,7 +68,7 @@ struct SettingsAPIPage: View {
         let isExpanded = expanded == entry.kind && key != nil
         let configure = L.pick("Set up \(entry.settingsName)", "设置 \(entry.settingsName)")
         let toggleDetails = { expanded = isExpanded ? nil : entry.kind }
-        HStack(spacing: 8) {
+        HStack(alignment: .settingsTitle, spacing: 8) {
             if key != nil {
                 Button(action: toggleDetails) {
                     providerLabel(entry, subtitle: needsSetup

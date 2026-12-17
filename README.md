@@ -63,7 +63,7 @@ A failed download or signature check leaves your current version in place. macOS
 | A screenshot | Press **⌥S** and drag over an area, or press **Space** to select a window. |
 | Typed text | Choose **atst → Type or paste**. **Return** translates. **Shift + Return** adds a line. |
 
-Shortcuts need **Accessibility**. Screenshots also need **Screen Recording**. Click the gear beside each shortcut in atst to open the corresponding system setting.
+Selected text needs **Accessibility** (**Device Control and Data Access** on macOS 27, **System & App Protection Override** from macOS 27.3). Screenshots need **Screen Recording** (**Screen & System Audio Recording** on macOS 15 and later). The first time you press a shortcut, atst says what to allow and opens System Settings: drag atst into the list. From macOS 27.3, add atst with + under the list and choose the option for the whole Mac; atst lists the steps beside System Settings.
 
 <details>
 <summary>Result controls and settings</summary>

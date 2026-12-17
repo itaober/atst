@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**atst** (`a(i)-text-select-translate`) is a tiny macOS menu-bar translator written in pure Swift + SwiftUI + AppKit. No third-party deps. macOS 14+, Swift 5.9+ (Package.swift). The product is shipped as a signed `.app` inside a DMG.
+**atst** (`a(i)-text-select-translate`) is a tiny macOS menu-bar translator written in pure Swift + SwiftUI + AppKit. Dependencies: Sparkle (updates) and PermissionFlow (permission guide). macOS 14+. The manifest is Swift 5.9, but PermissionFlow needs a Swift 6.1+ toolchain. The product is shipped as a signed `.app` inside a DMG.
 
 ## Commands
 
@@ -58,7 +58,7 @@ Every user-facing string uses `L.pick("English", "中文")` (in `Sources/atst/Su
 
 AppKit resizes a popover in one jump, so the popover's `animates` is off once it is shown and SwiftUI drives every frame of a size change (`readSize` in `TranslationResultView` → `popover.contentSize`). The pin button, or dragging the popover out (`popoverShouldDetach` → `detachableWindow(for:)`), moves the page into a `PinnedPanel`: the same `TranslationResultView` with a `PinnedWindowState`, on the popover material without the arrow, so only the arrow goes away. The pin button opens it pinned and a drag opens it unpinned; its pin toggles between the two. Unpinned, the window closes on an outside click, Esc or the next popover, like a popover. A close button shows in its top-right corner while the pointer is over it.
 
-The popover window is a nonactivating panel created by AppKit; `configurePopoverWindow` sets `becomesKeyOnlyIfNeeded`, `.fullScreenAuxiliary` and `allowsToolTipsWhenApplicationIsInactive` on it after each show. It takes key status only while the manual-input editor or the glossary form is showing (`makeKey`), and `NSApp.deactivate()` hands the keyboard back as soon as the state moves on, so the user's app stays frontmost. `behavior` is `.applicationDefined` because `.transient` doesn't close reliably while atst is in the background: outside clicks are caught by atst's own monitors, and any close AppKit starts is routed through `close()` via `popoverShouldClose`. Because the popover is not key after `⌥D`, **Esc is handled in the global CGEventTap** (`GlobalHotKeyMonitor.onEscape` → `FloatingPanelController.closeIfVisible`), not by a local key monitor.
+The popover window is a nonactivating panel created by AppKit; `configurePopoverWindow` sets `becomesKeyOnlyIfNeeded`, `.fullScreenAuxiliary` and `allowsToolTipsWhenApplicationIsInactive` on it after each show. It takes key status only while the manual-input editor or the glossary form is showing (`makeKey`), and `NSApp.deactivate()` hands the keyboard back as soon as the state moves on, so the user's app stays frontmost. `behavior` is `.applicationDefined` because `.transient` doesn't close reliably while atst is in the background: outside clicks are caught by atst's own monitors, and any close AppKit starts is routed through `close()` via `popoverShouldClose`. Because the popover is not key after `⌥D`, **Esc is a global hot key** registered only while the popover, an unpinned window or a pending input is up (`GlobalHotKeyMonitor.setEscapeEnabled`, `onEscape` → `FloatingPanelController.closeIfVisible`), not a local key monitor.
 
 A pinned window takes key status only while its editor or glossary form is showing. Empty space drags it through `WindowDragHandle` (in `TooltipShared.swift`). Its content height is capped to the room below its top edge, and closing it cancels its run.
 
@@ -86,12 +86,12 @@ Release titles are version-only (`v0.1.2`, not `v0.1.2 — feature X`). Notes ar
 
 Translations use closed atst-result and atst-item tags. Optional metadata follows the result. Only the explicit atst-no-text marker signals a screenshot without readable text. Preserve case and line structure throughout the translation pipeline.
 
-- **No hotkey via Carbon**: the global hotkey monitor is a CGEventTap (`GlobalHotKeyMonitor`), not Carbon's `RegisterEventHotKey`. The trade-off: needs Accessibility permission, but doesn't pollute the global hotkey table. The tap can't start without the grant, so `AppDelegate.promptForAccessibilityIfNeeded` shows the system prompt once per app version on launch.
+- **Hot keys without permission**: `GlobalHotKeyMonitor` uses Carbon's `RegisterEventHotKey`, which needs no permission, so a shortcut always reaches atst. atst never asks for a permission on launch: a shortcut that needs Accessibility or Screen Recording shows the request in the popover, and its button opens `PermissionGuide` (System Settings plus PermissionFlow's drag panel). Once Accessibility is on, the guide returns to the user's app and translates the selection. From macOS 27.3 Accessibility is System & App Protection Override: the list takes no dragged app and no prompt appears, so `PermissionStepsPanel` lists the + steps under System Settings. Only a whole-Mac grant can post `⌘C` (`CGPreflightPostEventAccess`), and a running process keeps the answer it read before the grant, so once the user leaves System Settings with Accessibility on but posting refused, the guide relaunches atst (after any unfinished work, like an update) and hands the app to return to through a 15-second defaults record, never the command line.
 
-Only changes to the relevant settings reconfigure shortcuts, update login items, or prewarm an AI connection. Avoid periodic translation requests.
+Only changes to the relevant settings reconfigure shortcuts or prewarm an AI connection. Avoid periodic translation requests.
 
 ## Signing and diagnostics
 
 The default package uses an ad-hoc signature. A release machine with a Developer ID Application signing identity and a preconfigured notarytool profile named atst-notary can opt into signing and notarization by setting ATST_NOTARIZE=1. Signing or notarization failures stop that build. The packaging script verifies the app inside the mounted image before release.
 
-Launch at login uses SMAppService.mainApp and requires a bundled application. Logs use OSLog under the app bundle identifier. Keep source text, responses, images, service credentials and private paths out of diagnostics. Do not attach old log files or screenshots to reports.
+Launch at login uses SMAppService.mainApp and requires a bundled application. System Settings' Login Items is its only record, so a choice made there sticks; `LoginItem` turns it on once for a new install, never for one with saved settings. Logs use OSLog under the app bundle identifier. Keep source text, responses, images, service credentials and private paths out of diagnostics. Do not attach old log files or screenshots to reports.

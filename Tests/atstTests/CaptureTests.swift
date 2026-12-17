@@ -157,22 +157,31 @@ final class CaptureTests: XCTestCase {
     }
 
     @MainActor
-    func testShortcutRecorderReceivesBindingsAndEscapeWithoutTriggeringTranslation() async {
+    func testShortcutsAreFreeWhileRecordingAndEscapeIsHeldOnlyWhenEnabled() {
         let monitor = GlobalHotKeyMonitor()
-        let action = expectation(description: "Translation started once")
-        action.assertForOverFulfill = true
-        let key = UInt32(kVK_ANSI_D)
-        let option = UInt32(optionKey)
-        monitor.update(bindings: [.init(keyCode: key, modifiers: option, action: { action.fulfill() })])
-        monitor.onEscape = { true }
-        monitor.isRecordingShortcut = { true }
-        XCTAssertFalse(monitor.handleKeyDown(keyCode: key, modifiers: option, isRepeat: false))
-        XCTAssertFalse(monitor.handleKeyDown(keyCode: UInt32(kVK_Escape), modifiers: 0, isRepeat: false))
-        monitor.isRecordingShortcut = { false }
-        XCTAssertTrue(monitor.handleKeyDown(keyCode: UInt32(kVK_Escape), modifiers: 0, isRepeat: false))
-        XCTAssertTrue(monitor.handleKeyDown(keyCode: key, modifiers: option, isRepeat: true))
-        XCTAssertTrue(monitor.handleKeyDown(keyCode: key, modifiers: option, isRepeat: false))
-        await fulfillment(of: [action], timeout: 1)
+        defer { monitor.stop() }
+        let key = UInt32(kVK_F19)
+        let modifiers = UInt32(cmdKey | optionKey | controlKey | shiftKey)
+        let escape = UInt32(kVK_Escape)
+        monitor.update(bindings: [.init(keyCode: key, modifiers: modifiers, action: {})])
+        XCTAssertTrue(isHeld(key, modifiers))
+        monitor.setSuspended(true)
+        XCTAssertFalse(isHeld(key, modifiers))
+        monitor.setSuspended(false)
+        XCTAssertFalse(isHeld(escape, 0))
+        monitor.setEscapeEnabled(true)
+        XCTAssertTrue(isHeld(escape, 0))
+        monitor.setSuspended(true)
+        XCTAssertFalse(isHeld(escape, 0))
+    }
+
+    /// The system refuses a second registration of a shortcut within one
+    /// process.
+    private func isHeld(_ keyCode: UInt32, _ modifiers: UInt32) -> Bool {
+        var key: EventHotKeyRef?
+        let status = RegisterEventHotKey(keyCode, modifiers, EventHotKeyID(signature: 0x7465_7374, id: 1), GetEventDispatcherTarget(), 0, &key)
+        if let key { UnregisterEventHotKey(key) }
+        return status != noErr
     }
 
     private func line(_ text: String, y: CGFloat, width: CGFloat = 0.6) -> VisionOCRService.Line {

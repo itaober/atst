@@ -12,6 +12,7 @@ struct TranslationResultView: View {
     var onPin: () -> Void = {}
     var onRetake: () -> Void = {}
     var onOpenSettings: () -> Void = {}
+    var onGrantPermission: (Permission) -> Void = { _ in }
     var onSubmitInput: (String) -> Void = { _ in }
     var onBack: () -> Void = {}
 
@@ -256,16 +257,20 @@ struct TranslationResultView: View {
             subtitle(model.isEmpty ? Branding.appName : model)
             TranslationItems(output: output)
         case .failure(let error):
-            failureBlock(error)
-            HStack {
-                Button(L.pick("Type text", "手动输入")) {
-                    if viewModel.backDestination == .input { onBack() } else { viewModel.showInput() }
-                }
-                if error.canRetake {
-                    Button(L.pick("Select again", "重新框选"), action: onRetake)
-                }
-                Button(L.pick("Settings", "打开设置"), action: onOpenSettings)
-            }.controlSize(.small)
+            if let permission = error.permission {
+                permissionRequest(error, permission)
+            } else {
+                failureBlock(error)
+                HStack {
+                    Button(L.pick("Type text", "手动输入")) {
+                        if viewModel.backDestination == .input { onBack() } else { viewModel.showInput() }
+                    }
+                    if error.canRetake {
+                        Button(L.pick("Select again", "重新框选"), action: onRetake)
+                    }
+                    Button(L.pick("Settings", "打开设置"), action: onOpenSettings)
+                }.controlSize(.small)
+            }
         }
     }
 
@@ -488,6 +493,26 @@ struct TranslationResultView: View {
             }
         }
         .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func permissionRequest(_ error: DisplayError, _ permission: Permission) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(error.title)
+                .font(.system(size: 13, weight: .semibold))
+            if let message = error.message {
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(L.pick("Open System Settings", "打开系统设置")) { onGrantPermission(permission) }
+                    .buttonStyle(AccentButtonStyle())
+            }
+            .padding(.top, 10)
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -729,5 +754,22 @@ private struct DiscStyle: ButtonStyle {
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
                 .onPointerHover { isHovered = $0 }
         }
+    }
+}
+
+/// AppKit draws a prominent button gray while atst is in the background,
+/// which is always the case for the popover, so the fill is drawn here.
+private struct AccentButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 26)
+            .background(
+                Color.accentColor.opacity(configuration.isPressed ? 0.75 : 1),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
     }
 }

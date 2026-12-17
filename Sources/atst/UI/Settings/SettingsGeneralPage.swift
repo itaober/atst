@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import ServiceManagement
 import SwiftUI
 
 private enum ShortcutTarget: Equatable {
@@ -24,10 +23,11 @@ struct SettingsGeneralPage: View {
     var openGlossary: () -> Void
 
     @State private var accessibilityTrusted = PermissionChecker.isAccessibilityTrusted
+    @State private var loginItem = LoginItem.state
     @State private var screenRecordingTrusted = PermissionChecker.isScreenRecordingTrusted
     /// `IsSecureEventInputEnabled()` — when another app puts the system
-    /// into Secure Keyboard Entry mode, our hotkeys silently break even
-    /// though all three TCC perms are granted. Polling this lets the
+    /// into Secure Keyboard Entry mode, atst can't read the selection even
+    /// with every permission granted. Polling this lets the
     /// settings UI surface a warning so the user knows where to look.
     @State private var secureInputActive = IsSecureEventInputEnabled()
     @State private var recordingTarget: ShortcutTarget?
@@ -221,7 +221,7 @@ struct SettingsGeneralPage: View {
         isOn: Binding<Bool>,
         onTap: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .settingsTitle, spacing: 8) {
             Button(action: onTap) {
                 SettingsLabel(title: title, subtitle: subtitle)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,10 +302,8 @@ struct SettingsGeneralPage: View {
     /// Banner shown when some other app on the system has enabled macOS's
     /// `SecureEventInput` — most often 1Password during autofill, Terminal
     /// with "Secure Keyboard Entry" checked, or a focused password field.
-    /// When secure input is active **every** CGEventTap stops receiving
-    /// keyDown events globally, so atst's hotkeys silently break even
-    /// though every TCC perm is granted. The warning saves the user from
-    /// chasing a non-existent permission bug.
+    /// `SelectedTextProvider` won't read or copy the selection then, even
+    /// with every permission granted, so the user doesn't chase one.
     private var secureInputWarning: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.shield.fill")
@@ -314,8 +312,8 @@ struct SettingsGeneralPage: View {
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L.pick(
-                    "Hotkeys blocked by another app",
-                    "快捷键被其他 App 拦截"
+                    "Selected text can't be read right now",
+                    "暂时读不到选中的文字"
                 ))
                 .font(.system(size: 12, weight: .semibold))
                 Text(L.pick(
@@ -343,23 +341,23 @@ struct SettingsGeneralPage: View {
             SettingsPermissionRow(
                 title: L.pick("Translate selection", "划词翻译"),
                 usage: L.pick("Select text, then press the shortcut", "选中文字，再按快捷键"),
-                permission: L.pick("Accessibility", "辅助功能"),
+                permission: Permission.accessibility.name,
                 granted: accessibilityTrusted,
                 shortcut: draft.textHotKey.displayName,
                 isRecording: recordingTarget == .text,
                 record: { toggleRecording(.text) },
-                openSettings: PermissionChecker.openAccessibilitySettings
+                openSettings: { PermissionGuide.shared.open(.accessibility) }
             )
             Divider().padding(.horizontal, 10)
             SettingsPermissionRow(
                 title: L.pick("Translate screenshot", "截图翻译"),
                 usage: L.pick("Press the shortcut, then drag over an area", "按快捷键，再框选要翻译的区域"),
-                permission: L.pick("Screen Recording", "屏幕录制"),
+                permission: Permission.screenRecording.name,
                 granted: screenRecordingTrusted,
                 shortcut: draft.screenshotHotKey.displayName,
                 isRecording: recordingTarget == .screenshot,
                 record: { toggleRecording(.screenshot) },
-                openSettings: PermissionChecker.openScreenRecordingSettings
+                openSettings: { PermissionGuide.shared.open(.screenRecording) }
             )
             Divider().padding(.horizontal, 10)
             HStack {
@@ -472,15 +470,17 @@ struct SettingsGeneralPage: View {
         SettingsToggleRow(
             title: L.pick("Open at login", "开机自动启动"),
             subtitle: launchAtLoginSubtitle,
-            isOn: $draft.launchAtLogin,
-            onChange: save
+            isOn: Binding(get: { loginItem != .off }, set: { on in
+                LoginItem.set(on)
+                loginItem = LoginItem.state
+            })
         )
     }
 
     /// After `register()` macOS may park the item in `.requiresApproval`
     /// and wait for the user to flip it on in Login Items themselves.
     private var launchAtLoginSubtitle: String {
-        if draft.launchAtLogin, SMAppService.mainApp.status == .requiresApproval {
+        if loginItem == .needsApproval {
             return L.pick(
                 "Approve atst under System Settings → General → Login Items",
                 "请在 系统设置 → 通用 → 登录项 中批准 atst"
@@ -537,6 +537,7 @@ struct SettingsGeneralPage: View {
 
     private func refreshPermissionStatus() {
         accessibilityTrusted = PermissionChecker.isAccessibilityTrusted
+        loginItem = LoginItem.state
         screenRecordingTrusted = PermissionChecker.isScreenRecordingTrusted
         secureInputActive = IsSecureEventInputEnabled()
     }
