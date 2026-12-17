@@ -100,6 +100,19 @@ extension TranslationState {
         }
     }
 
+    var canPin: Bool {
+        switch self {
+        case .text(let segments):
+            return segments.hasAnyContent
+        case .screenshotStreaming(_, let output, _, _):
+            return !output.result.isEmpty
+        case .screenshotSuccess:
+            return true
+        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure:
+            return false
+        }
+    }
+
     var takesTyping: Bool {
         switch self {
         case .input, .glossary: return true

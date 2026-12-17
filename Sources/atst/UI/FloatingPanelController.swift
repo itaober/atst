@@ -25,9 +25,13 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     private var expectedCloses = 0
 
     private var noteControllers: [PinnedNoteController] = []
+    private var pendingNote: PinnedNoteController?
+    private var detachedPopovers: [DetachedPopover] = []
 
     var hasUnfinishedWork: Bool {
-        viewModel.state.hasUnfinishedWork || noteControllers.contains(where: \.hasUnfinishedWork)
+        viewModel.state.hasUnfinishedWork
+            || noteControllers.contains(where: \.hasUnfinishedWork)
+            || detachedPopovers.contains(where: \.hasUnfinishedWork)
     }
 
     init(
@@ -63,6 +67,9 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
                 guard let self else { return }
                 for note in self.noteControllers {
                     note.setFollowsAcrossSpaces(enabled)
+                }
+                for detached in self.detachedPopovers {
+                    detached.setFollowsAcrossSpaces(enabled)
                 }
             }
         stateObserver = viewModel.$state
@@ -162,6 +169,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     // MARK: - NSPopoverDelegate
 
     func popoverDidShow(_ notification: Notification) {
+        guard notification.object as? NSPopover === popover else { return }
         configurePopoverWindow()
         // AppKit resizes a popover in one jump. SwiftUI drives every frame of
         // a size change instead, so the popover follows without animating.
@@ -171,7 +179,15 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSPopover else { return }
+        guard closed === popover else { return detachedPopoverDidClose(closed) }
         if !popover.isShown { anchorWindow.orderOut(nil) }
+        if let note = pendingNote {
+            pendingNote = nil
+            let reason = notification.userInfo?[NSPopover.closeReasonUserInfoKey] as? String
+            if reason == NSPopover.CloseReason.detachToWindow.rawValue { return finishDetaching() }
+            discard(note)
+        }
         if expectedCloses > 0 {
             expectedCloses -= 1
             return
@@ -183,23 +199,87 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         onDismiss()
     }
 
+    // MARK: - Detaching
+
+    func popoverShouldDetach(_ popover: NSPopover) -> Bool {
+        guard popover === self.popover, viewModel.pinnableRun != nil else { return false }
+        hostingController.title = viewModel.state.sourceText
+        return true
+    }
+
+    /// Trial only: an Option-drag keeps the system's own detached window so
+    /// the two can be compared; a plain drag turns the popover into a note.
+    func detachableWindow(for popover: NSPopover) -> NSWindow? {
+        guard !NSEvent.modifierFlags.contains(.option) else { return nil }
+        guard popover === self.popover, let run = viewModel.pinnableRun, let origin = noteOrigin else { return nil }
+        let note = pendingNote ?? keep(PinnedNoteController(run: run, configuration: viewModel.configuration))
+        pendingNote = note
+        note.place(at: origin)
+        AppLogger.note("Popover detaching to a pinned note")
+        return note.window
+    }
+
+    /// The system window shows the popover's own content, which follows the
+    /// next selection. It switches to the run before that can happen, and the
+    /// next popover gets fresh instances.
+    func popoverDidDetach(_ popover: NSPopover) {
+        guard popover === self.popover, pendingNote == nil,
+              let window = popoverWindow, let run = viewModel.pinnableRun else { return }
+        detachedPopovers.append(DetachedPopover(
+            popover: popover, window: window, anchor: anchorWindow, run: run, configuration: viewModel.configuration
+        ))
+        AppLogger.note("Popover detached to \(type(of: window)), panel \(window is NSPanel), can become key \(window.canBecomeKey)")
+        _ = viewModel.takePinnedRun()
+        stopDismissalMonitors()
+        tooltipLayout.isAnimated = false
+        hostingController = makeHostingController()
+        self.popover = makePopover()
+        anchorWindow = AnchorWindow()
+        lastAppliedContentSize = nil
+        onDismiss()
+    }
+
+    private func finishDetaching() {
+        stopDismissalMonitors()
+        tooltipLayout.isAnimated = false
+        _ = viewModel.takePinnedRun()
+        onDismiss()
+    }
+
+    private func detachedPopoverDidClose(_ closed: NSPopover) {
+        guard let index = detachedPopovers.firstIndex(where: { $0.popover === closed }) else { return }
+        detachedPopovers.remove(at: index).didClose()
+    }
+
     // MARK: - Pin handling
 
     private func detachAsNote() {
-        guard popover.isShown, let window = popoverWindow, let run = viewModel.takePinnedRun() else { return }
+        guard popover.isShown, let origin = noteOrigin, let run = viewModel.takePinnedRun() else { return }
+        keep(PinnedNoteController(run: run, configuration: viewModel.configuration)).show(at: origin)
+        close()
+    }
+
+    /// The note draws its glass 5pt inside its own frame.
+    private var noteOrigin: NSPoint? {
+        guard let window = popoverWindow else { return nil }
         let content = hostingController.view
         let frame = window.convertToScreen(content.convert(content.bounds, to: nil))
-        // The note draws its glass 5pt inside its own frame.
-        let originTopLeft = NSPoint(x: frame.minX - 5, y: frame.maxY + 5)
-        let note = PinnedNoteController(run: run, configuration: viewModel.configuration)
+        return NSPoint(x: frame.minX - 5, y: frame.maxY + 5)
+    }
+
+    @discardableResult
+    private func keep(_ note: PinnedNoteController) -> PinnedNoteController {
         note.onUserClose = { [weak self, weak note] in
             guard let self, let note else { return }
             self.noteControllers.removeAll { $0 === note }
         }
         noteControllers.append(note)
-        note.show(at: originTopLeft)
+        return note
+    }
 
-        close()
+    private func discard(_ note: PinnedNoteController) {
+        note.window.orderOut(nil)
+        noteControllers.removeAll { $0 === note }
     }
 
     private func startDismissalMonitors() {
@@ -211,6 +291,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
             guard let self else { return event }
             guard let window = event.window, window !== self.popoverWindow, window.parent !== self.popoverWindow else { return event }
             if self.noteControllers.contains(where: { $0.owns(event.window) }) { return event }
+            if self.detachedPopovers.contains(where: { $0.owns(event.window) }) { return event }
             self.close()
             return event
         }
@@ -435,15 +516,21 @@ private final class PinnedNoteController {
         if layout.maxContentHeight != height { layout.maxContentHeight = height }
     }
 
+    var window: NSWindow { panel }
+
     func owns(_ window: NSWindow?) -> Bool { window === panel }
 
-    func show(at topLeft: NSPoint) {
+    func place(at topLeft: NSPoint) {
         hostingController.view.layoutSubtreeIfNeeded()
         let fitting = hostingController.view.fittingSize
         let size = (fitting.width > 1 && fitting.height > 1) ? fitting : panel.frame.size
         let frame = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
         panel.setFrame(frame, display: true)
         updateHeight()
+    }
+
+    func show(at topLeft: NSPoint) {
+        place(at: topLeft)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
@@ -464,10 +551,62 @@ private final class PinnedNoteController {
     /// in fullscreen. `.canJoinAllSpaces` (only when the user opts in)
     /// makes it follow across desktops / Spaces; `.stationary` pairs with
     /// it to skip the parallax slide during Mission Control transitions.
-    private static func collectionBehavior(followsAcrossSpaces: Bool) -> NSWindow.CollectionBehavior {
+    static func collectionBehavior(followsAcrossSpaces: Bool) -> NSWindow.CollectionBehavior {
         if followsAcrossSpaces {
             return [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         }
         return [.fullScreenAuxiliary]
+    }
+}
+
+// MARK: - System detached window
+
+/// A popover the user dragged into the system's detached window. It shows the
+/// run the way a note does and cancels it when the window closes.
+@MainActor
+private final class DetachedPopover {
+    let popover: NSPopover
+    private let window: NSWindow
+    private let anchor: NSWindow
+    private let run: TranslationRun
+    private let layout = TooltipLayout()
+
+    var hasUnfinishedWork: Bool { run.state.hasUnfinishedWork }
+
+    init(popover: NSPopover, window: NSWindow, anchor: NSWindow, run: TranslationRun, configuration: AppConfiguration) {
+        self.popover = popover
+        self.window = window
+        self.anchor = anchor
+        self.run = run
+        let content = NSHostingController(rootView: PinnedNoteView(
+            run: run, layout: layout, configuration: configuration, framed: false,
+            onClose: {},
+            onSize: { [weak popover] size in
+                guard size.width > 1, size.height > 1 else { return }
+                popover?.contentSize = size
+            }
+        ))
+        content.sizingOptions = []
+        content.title = run.state.sourceText
+        layout.maxContentHeight = max(125, window.frame.maxY - (window.screen?.visibleFrame.minY ?? 0) - 40)
+        popover.contentViewController = content
+        window.hidesOnDeactivate = false
+        window.allowsToolTipsWhenApplicationIsInactive = true
+        window.level = .floating
+        window.collectionBehavior = PinnedNoteController.collectionBehavior(
+            followsAcrossSpaces: configuration.pinnedNoteFollowsAcrossSpaces
+        )
+        (window as? NSPanel)?.becomesKeyOnlyIfNeeded = true
+    }
+
+    func owns(_ other: NSWindow?) -> Bool { other === window }
+
+    func setFollowsAcrossSpaces(_ enabled: Bool) {
+        window.collectionBehavior = PinnedNoteController.collectionBehavior(followsAcrossSpaces: enabled)
+    }
+
+    func didClose() {
+        run.cancel()
+        anchor.orderOut(nil)
     }
 }

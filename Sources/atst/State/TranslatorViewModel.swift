@@ -73,6 +73,8 @@ final class TranslatorViewModel: ObservableObject {
         observation = run.$state.sink { [weak self] in self?.state = $0 }
     }
 
+    var pinnableRun: TranslationRun? { state.canPin ? activeRun : nil }
+
     func takePinnedRun() -> TranslationRun? {
         guard let run = activeRun else { return nil }
         activeRun = nil
