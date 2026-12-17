@@ -190,6 +190,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         pendingPin = nil
         let reason = notification.userInfo?[NSPopover.closeReasonUserInfoKey] as? String
         guard reason == NSPopover.CloseReason.detachToWindow.rawValue else { return pinned.discard() }
+        pinned.setPinned(false)
         keep(pinned)
         _ = viewModel.takePinnedRun()
         stopDismissalMonitors()
@@ -203,8 +204,8 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         viewModel.pinnableRun != nil
     }
 
-    /// Dragging the popover out pins it. AppKit moves the popover onto this
-    /// window, which shows the same page without the arrow.
+    /// AppKit moves a dragged-out popover onto this window, which shows the
+    /// same page without the arrow. It stays unpinned until its pin is clicked.
     func detachableWindow(for popover: NSPopover) -> NSWindow? {
         if let pendingPin { return pendingPin.window }
         guard let frame = popoverContentFrame, let pinned = makePinnedWindow() else { return nil }
@@ -454,7 +455,7 @@ private final class PinnedWindowController {
                 guard size.width > 1, size.height > 1 else { return }
                 panel?.setContentSize(size)
             },
-            onPin: { [weak self] in self?.togglePinned() },
+            onPin: { [weak self] in self.map { $0.setPinned(!$0.isPinned) } },
             onRetake: onRetake,
             onOpenSettings: onOpenSettings,
             onSubmitInput: { [weak viewModel] text in viewModel?.submitInput(text) },
@@ -504,9 +505,10 @@ private final class PinnedWindowController {
     }
 
     /// Unpinned, the window closes on a click elsewhere, like the popover.
-    private func togglePinned() {
-        windowState.isPinned.toggle()
-        if windowState.isPinned { return stopOutsideClickMonitors() }
+    func setPinned(_ pinned: Bool) {
+        guard windowState.isPinned != pinned else { return }
+        windowState.isPinned = pinned
+        if pinned { return stopOutsideClickMonitors() }
         outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in self?.close() }
         }
