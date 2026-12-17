@@ -66,12 +66,12 @@ final class FloatingPanelController {
                     note.setFollowsAcrossSpaces(enabled)
                 }
             }
-        // Key status is only wanted while the editor is up; hand it back the
+        // Key status is only wanted while a form is up; hand it back the
         // moment the state moves on so the result renders as a normal tooltip.
         stateObserver = viewModel.$state
             .sink { [weak self] state in
                 guard let self else { return }
-                if case .input = state {
+                if state.takesTyping {
                     self.panel.allowsKeyStatus = true
                     if self.panel.isVisible { self.panel.makeKeyAndOrderFront(nil) }
                 } else {
@@ -87,6 +87,9 @@ final class FloatingPanelController {
     }
 
     func show(anchor: FloatingPanelAnchor = .mouse, activate: Bool = true) {
+        // Placement needs the final size, so the panel jumps to it first and
+        // only glides between sizes once it is on screen.
+        tooltipLayout.isAnimated = false
         ensureSized()
 
         let topLeft = topLeftPoint(for: anchor, size: panel.frame.size)
@@ -116,11 +119,16 @@ final class FloatingPanelController {
 
         startDismissalMonitors()
         startPanelMoveObserver()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.tooltipLayout.isAnimated = true
+        }
     }
 
     func close() {
         stopDismissalMonitors()
         stopPanelMoveObserver()
+        tooltipLayout.isAnimated = false
         panel.allowsKeyStatus = false
         panel.orderOut(nil)
         viewModel.cancelTranslation()
@@ -140,11 +148,17 @@ final class FloatingPanelController {
     /// keystrokes, but the app is not activated — a nonactivating panel
     /// receives keys while the user's app stays frontmost, and skipping
     /// activation avoids the focus-switch flash.
-    func showInput(anchor: FloatingPanelAnchor, text: String = "") {
-        viewModel.showInput(text: text)
+    func showInput(anchor: FloatingPanelAnchor, text: String = "", fromSettings: Bool = false) {
+        viewModel.showInput(text: text, fromSettings: fromSettings)
         panel.allowsKeyStatus = true
         show(anchor: anchor, activate: false)
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func goBack() {
+        guard viewModel.backDestination == .settings else { return viewModel.goBack() }
+        close()
+        onOpenSettings()
     }
 
     /// A key window renders Liquid Glass in its clear "active" form, so the
@@ -267,7 +281,8 @@ final class FloatingPanelController {
             },
             onSubmitInput: { [weak self] text in
                 self?.onSubmitInput(text)
-            }
+            },
+            onBack: { [weak self] in self?.goBack() }
         )
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = []
@@ -314,6 +329,9 @@ final class FloatingPanelController {
         panel.hasShadow = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
+        // atst stays in the background while the tooltip is up, and AppKit
+        // hides hover hints in background apps by default.
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.level = .popUpMenu
         panel.collectionBehavior = [.fullScreenAuxiliary]
         panel.contentViewController = hostingController
@@ -476,6 +494,7 @@ private final class PinnedNoteController {
         panel.hasShadow = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.level = .floating
         panel.collectionBehavior = Self.collectionBehavior(followsAcrossSpaces: configuration.pinnedNoteFollowsAcrossSpaces)
         panel.contentViewController = host

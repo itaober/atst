@@ -41,8 +41,8 @@ enum LanguageDetector {
 
     /// Human-readable language name in the current UI language
     /// ("English" / "英语", "Chinese" / "中文"), falling back to the tag.
-    static func displayName(for code: String) -> String {
-        let locale = Locale(identifier: L.isChinese ? "zh_CN" : "en_US")
+    static func displayName(for code: String, in language: UILanguage = L.isChinese ? .chinese : .english) -> String {
+        let locale = Locale(identifier: language == .chinese ? "zh_CN" : "en_US")
         let base = primary(code)
         return locale.localizedString(forIdentifier: base) ?? base
     }

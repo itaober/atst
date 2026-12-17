@@ -102,35 +102,202 @@ struct AdaptiveGlassSurface: ViewModifier {
     }
 }
 
-// MARK: - Collapsible section
+// MARK: - Motion
 
-/// Smoothly animates an inline section from height `0` to its measured
-/// natural height (and back) by always keeping a hidden measurement copy in
-/// the layout. The visible copy fades while the container's height
-/// interpolates between the two endpoints — SwiftUI owns the whole
-/// animation, AppKit only follows the SwiftUI fitting size frame-by-frame.
-struct CollapsibleSection<Content: View>: View {
-    let isExpanded: Bool
-    let animation: Animation
+enum TooltipMotion {
+    static let glide = Animation.smooth(duration: 0.18)
+}
+
+/// A plain `.frame` reports only its final size while it animates. Being
+/// `Animatable`, this one lays out every step, so the panel can follow along.
+struct GlidingFrame: ViewModifier, Animatable {
+    var width: CGFloat?
+    var height: CGFloat?
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(width ?? 0, height ?? 0) }
+        set {
+            if width != nil { width = newValue.first }
+            if height != nil { height = newValue.second }
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(width: width, height: height, alignment: .topLeading)
+    }
+}
+
+/// Keeps a tooltip's height in step with its content and glides to each new
+/// size. SwiftUI owns the whole animation, AppKit only follows the fitting
+/// size frame by frame. Changing `page` also swaps the content with
+/// `transition`.
+struct SmoothHeight<Content: View>: View {
+    var isAnimated = true
+    var page = 0
+    var transition: AnyTransition = .opacity
     @ViewBuilder var content: () -> Content
 
-    @State private var measuredHeight: CGFloat = 0
+    @State private var height: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             content()
-                .fixedSize(horizontal: false, vertical: true)
-                .readHeight { measuredHeight = $0 }
-                .opacity(0)
-                .allowsHitTesting(false)
-
-            content()
-                .fixedSize(horizontal: false, vertical: true)
-                .opacity(isExpanded ? 1 : 0)
+                .readHeight(follow)
+                .id(page)
+                .transition(transition)
         }
-        .frame(height: isExpanded ? measuredHeight : 0, alignment: .top)
+        .modifier(GlidingFrame(height: glides ? height : nil))
         .clipped()
-        .animation(animation, value: isExpanded)
+        .animation(glides ? TooltipMotion.glide : nil, value: page)
+    }
+
+    private var glides: Bool { isAnimated && !reduceMotion }
+
+    private func follow(_ natural: CGFloat) {
+        if glides, height != nil {
+            withAnimation(TooltipMotion.glide) { height = natural }
+        } else {
+            height = natural
+        }
+    }
+}
+
+/// New pages arrive from the right and leave to the left. Going back mirrors
+/// it. The direction is read while the transition runs because a leaving view
+/// keeps the values it was last rendered with.
+struct PageSlide: Transition {
+    let isGoingBack: @MainActor () -> Bool
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        let distance = phase.value * (isGoingBack() ? 14 : -14)
+        content
+            .opacity(phase.isIdentity ? 1 : 0)
+            .offset(x: distance)
+    }
+}
+
+// MARK: - Header controls
+
+/// Quiet until hovered, so the header stays calm while every clickable part
+/// still answers the pointer.
+struct HeaderControlStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Control(configuration: configuration)
+    }
+
+    private struct Control: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isHovered ? .primary : .secondary)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : isHovered ? 0.08 : 0))
+                )
+                .background(PointerTracker { isHovered = $0 })
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+    }
+}
+
+extension View {
+    /// SwiftUI's `help` goes through the same hover tracking as `onHover`, so
+    /// floating panels hand the text to AppKit's own tooltips instead.
+    func panelHelp(_ text: String) -> some View {
+        overlay(PanelHelp(text: text))
+    }
+}
+
+private struct PanelHelp: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> PassthroughView { PassthroughView() }
+
+    func updateNSView(_ view: PassthroughView, context: Context) { view.toolTip = text }
+
+    final class PassthroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// SwiftUI's `onHover` stays silent while atst is in the background, which is
+/// how every tooltip is used, so the pointer is tracked by AppKit directly.
+private struct PointerTracker: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView { TrackingView(onChange: onChange) }
+
+    func updateNSView(_ view: TrackingView, context: Context) { view.onChange = onChange }
+
+    final class TrackingView: NSView {
+        var onChange: (Bool) -> Void
+        private var isInside = false
+
+        init(onChange: @escaping (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self
+            ))
+            resync()
+        }
+
+        // A panel that hides under the pointer never sends the exit.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            if let window {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(resync), name: NSWindow.didChangeOcclusionStateNotification, object: window
+                )
+            }
+            resync()
+        }
+
+        @objc private func resync() {
+            guard let window, window.isVisible else { return report(false) }
+            report(bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+        }
+
+        override func mouseEntered(with event: NSEvent) { report(true) }
+        override func mouseExited(with event: NSEvent) { report(false) }
+
+        private func report(_ inside: Bool) {
+            guard inside != isInside else { return }
+            isInside = inside
+            onChange(inside)
+        }
+    }
+}
+
+struct HeaderIconButton: View {
+    let icon: String
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HeaderControlStyle())
+        .fixedSize()
+        .accessibilityLabel(title)
+        .panelHelp(title)
     }
 }
 
@@ -277,6 +444,8 @@ final class TooltipLayout: ObservableObject {
     /// `.infinity` means "no cap" — used during the very first layout pass
     /// before the controller has measured the screen.
     @Published var maxContentHeight: CGFloat = .infinity
+    /// Off while the panel is hidden or being placed.
+    @Published var isAnimated = false
 }
 
 // MARK: - Window drag handle
@@ -340,12 +509,12 @@ private final class DragInitiatorView: NSView {
 final class TooltipSpeaker {
     private let synthesizer = AVSpeechSynthesizer()
 
-    func speak(_ text: String) {
+    func speak(_ text: String, language: String?) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         synthesizer.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: trimmed)
-        utterance.voice = Self.voice(for: trimmed)
+        utterance.voice = Self.voice(for: language ?? LanguageDetector.detect(trimmed)?.code ?? "en")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
         synthesizer.speak(utterance)
     }
@@ -353,11 +522,10 @@ final class TooltipSpeaker {
     /// Detected tags look like "en" / "zh-Hans" while installed voices are
     /// region-tagged ("en-US" / "zh-CN"), so match on the primary subtag
     /// and let the system default fill in when nothing is installed.
-    private static func voice(for text: String) -> AVSpeechSynthesisVoice? {
-        let detected = LanguageDetector.detect(text)?.code ?? "en"
-        let primary = detected.split(separator: "-").first.map(String.init) ?? detected
-        let preferred: String? = switch detected {
-        case "zh-Hans": "zh-CN"
+    private static func voice(for language: String) -> AVSpeechSynthesisVoice? {
+        let primary = LanguageDetector.primary(language)
+        let preferred: String? = switch language {
+        case "zh", "zh-Hans": "zh-CN"
         case "zh-Hant": "zh-TW"
         default: nil
         }

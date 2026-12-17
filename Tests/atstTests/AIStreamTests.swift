@@ -19,17 +19,20 @@ final class AIStreamTests: XCTestCase {
     }
 
     func testStreamRejectsTruncationAndMalformedDataEvenAfterValidContent() throws {
-        let failures = [
-            #"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#,
-            #"data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}"#,
-            #"data: {"error":{"message":"unexpected"}}"#,
-            #"data: {"choices":[{"delta":{"refusal":"cannot answer"}}]}"#,
-            "data: {", "event: error"
+        let failures: [(String, AppError)] = [
+            (#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}"#, .aiReplyTooLong),
+            (#"data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}"#, .aiReplyRefused),
+            (#"data: {"choices":[{"delta":{},"finish_reason":"insufficient_system_resource"}]}"#, .aiReplyInterrupted),
+            (#"data: {"error":{"message":"unexpected"}}"#, .aiReplyInterrupted),
+            (#"data: {"choices":[{"delta":{"refusal":"cannot answer"}}]}"#, .aiReplyRefused),
+            ("data: {", .aiReplyMalformed), ("event: error", .aiReplyInterrupted)
         ]
-        for failure in failures {
+        for (failure, expected) in failures {
             var stream = ChatCompletionStream()
             _ = try stream.consume(valid)
-            XCTAssertThrowsError(try stream.consume(failure))
+            XCTAssertThrowsError(try stream.consume(failure)) {
+                XCTAssertEqual(($0 as? AppError)?.errorDescription, expected.errorDescription, failure)
+            }
         }
         var empty = ChatCompletionStream()
         _ = try empty.consume("data: [DONE]")

@@ -16,37 +16,34 @@ struct SettingsStatsSection: View {
     var body: some View {
         SettingsSection(title: L.pick("Storage & activity", "本地数据")) {
             HStack(spacing: 12) {
-                statBlock(label: L.pick("AI", "AI"), value: "\(cache.aiCount)")
+                statBlock(label: L.pick("AI cached", "AI 译文"), value: "\(cache.aiCount)")
                 Divider().frame(height: 28)
-                statBlock(label: L.pick("Online", "在线"), value: "\(cache.apiCount)")
+                statBlock(label: L.pick("Online cached", "在线译文"), value: "\(cache.apiCount)")
                 Divider().frame(height: 28)
                 cacheSizeStatBlock
                 Spacer(minLength: 6)
-                Button(L.pick("Clear cache", "清缓存")) { confirmingCacheClear = true }
+                Button(L.pick("Clear cache", "清除缓存")) { confirmingCacheClear = true }
                     .disabled(cache.aiCount == 0 && cache.apiCount == 0)
                     .alert(L.pick("Remove cached translations?", "清除已缓存的译文？"), isPresented: $confirmingCacheClear) {
-                        Button(L.pick("Clear cache", "清缓存"), role: .destructive) { cache.clear() }
+                        Button(L.pick("Clear cache", "清除缓存"), role: .destructive) { cache.clear() }
                         Button(L.pick("Cancel", "取消"), role: .cancel) {}
                     }
             }
             .controlSize(.small)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .settingsRowInsets()
             Divider().padding(.horizontal, 10)
             HStack(spacing: 12) {
-                Text(L.pick("Last 14 days", "近 14 天"))
-                    .font(.system(size: 11))
+                SettingsLabel(title: L.pick("Last 14 days", "近 14 天翻译次数"))
                 statsSparkline
                 Spacer(minLength: 6)
-                Button(L.pick("Clear activity", "清统计")) { confirmingStatsClear = true }
+                Button(L.pick("Clear activity", "清除统计")) { confirmingStatsClear = true }
                     .alert(L.pick("Clear all translation counts?", "清除全部翻译统计？"), isPresented: $confirmingStatsClear) {
-                        Button(L.pick("Clear activity", "清统计"), role: .destructive) { stats.clear() }
+                        Button(L.pick("Clear activity", "清除统计"), role: .destructive) { stats.clear() }
                         Button(L.pick("Cancel", "取消"), role: .cancel) {}
                     }
             }
             .controlSize(.small)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .settingsRowInsets()
         }
     }
 
@@ -128,13 +125,13 @@ struct SettingsStatsSection: View {
             HStack(spacing: 10) {
                 hoverStat(
                     color: .accentColor,
-                    label: L.pick("Total", "总次数"),
+                    label: L.pick("Total", "全部"),
                     value: entry.total
                 )
                 Divider().frame(height: 32)
                 hoverStat(
                     color: .orange,
-                    label: L.pick("Cache misses", "未命中缓存"),
+                    label: L.pick("Not from cache", "不是缓存"),
                     value: entry.new
                 )
             }
@@ -198,7 +195,7 @@ struct SettingsStatsSection: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Text(L.pick("Cache", "缓存"))
+            Text(L.pick("Disk space", "占用空间"))
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.tertiary)
         }

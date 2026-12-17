@@ -3,6 +3,7 @@ import Foundation
 struct MicrosoftProvider: OnlineTranslation {
     let id = TranslationProviderID.microsoft
     let displayName = "Microsoft"
+    var sourceLanguage: String? = nil
     let targetLanguage: String
     let maxLines = 100
     let maxBytes = 8_000
@@ -22,6 +23,9 @@ struct MicrosoftProvider: OnlineTranslation {
             .init(name: "to", value: LanguageCode.withScript(language)),
             .init(name: "isEnterpriseClient", value: "false")
         ]
+        if let source = sourceLanguage.flatMap(LanguageCode.bcp47) {
+            endpoint.queryItems?.append(.init(name: "from", value: LanguageCode.withScript(source)))
+        }
         guard let url = endpoint.url else { throw invalidResponse }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

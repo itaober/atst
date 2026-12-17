@@ -28,7 +28,7 @@ struct CopyButton: View {
         .buttonStyle(.borderless)
         .foregroundStyle(copied ? Color.green : .secondary)
         .accessibilityLabel(tooltip)
-        .help(copied ? L.pick("Copied", "已复制") : tooltip)
+        .panelHelp(copied ? L.pick("Copied", "已复制") : tooltip)
         .onChange(of: text) { _, _ in
             resetTask?.cancel()
             copied = false
@@ -36,10 +36,36 @@ struct CopyButton: View {
     }
 }
 
+struct SegmentFailureRow: View {
+    let error: DisplayError
+    var onRetry: (() -> Void)? = nil
+    var onSettings: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(error.title)
+                .font(.system(size: 12))
+                .foregroundStyle(.red.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .panelHelp(error.message ?? error.title)
+            if error.isFixedInSettings, let onSettings {
+                Button(L.pick("Open settings", "去设置"), action: onSettings)
+            } else if let onRetry {
+                Button(L.pick("Retry", "重试"), action: onRetry)
+                    .panelHelp(L.pick("Retry only this service", "仅重试这一项"))
+            }
+        }
+        .controlSize(.small)
+        .frame(minHeight: 20)
+    }
+}
+
 struct APISegmentsBlock: View {
     let segments: [ProviderSegment]
     var onRetry: ((TranslationProviderID) -> Void)? = nil
     var onDisable: ((TranslationProviderID) -> Void)? = nil
+    var onSettings: (() -> Void)? = nil
 
 
     var body: some View {
@@ -49,7 +75,8 @@ struct APISegmentsBlock: View {
                     title: row.title,
                     segment: row.segment,
                     onRetry: onRetry,
-                    onDisable: onDisable
+                    onDisable: onDisable,
+                    onSettings: onSettings
                 )
             }
         }
@@ -85,6 +112,7 @@ private struct APISegmentRow: View {
     let segment: ProviderSegment
     let onRetry: ((TranslationProviderID) -> Void)?
     let onDisable: ((TranslationProviderID) -> Void)?
+    let onSettings: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -113,15 +141,7 @@ private struct APISegmentRow: View {
             if segment.consecutiveFailures >= ProviderFailures.limit {
                 collapsedFailureRow(error)
             } else {
-                HStack(alignment: .top, spacing: 7) {
-                    Text(error.title)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(.red.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(error.message ?? error.title)
-                    retry
-                }
+                SegmentFailureRow(error: error, onRetry: onRetry.map { retry in { retry(segment.id) } }, onSettings: onSettings)
             }
         }
     }
@@ -134,13 +154,13 @@ private struct APISegmentRow: View {
             ))
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
-            .help(error.message ?? error.title)
+            .panelHelp(error.message ?? error.title)
             Spacer(minLength: 4)
             retry
             if let onDisable {
                 Button(L.pick("Disable", "停用")) { onDisable(segment.id) }
                     .controlSize(.mini)
-                    .help(L.pick("Turn this provider off in settings", "在设置中关闭这个翻译源"))
+                    .panelHelp(L.pick("Stop using this service. Turn it back on in settings", "不再使用这个翻译服务，可在设置里重新开启"))
             }
         }
     }
@@ -150,7 +170,7 @@ private struct APISegmentRow: View {
         if let onRetry {
             Button(L.pick("Retry", "重试")) { onRetry(segment.id) }
                 .controlSize(.small)
-                .help(L.pick("Retry only this service", "仅重试这一项"))
+                .panelHelp(L.pick("Retry only this service", "仅重试这一项"))
         }
     }
 

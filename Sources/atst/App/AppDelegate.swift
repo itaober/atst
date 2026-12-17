@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var waitingForSelection = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // AppKit's tooltip delay in milliseconds, for atst only. The icon-only
+        // header buttons need their names sooner than the system default.
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 500])
         NSApp.setActivationPolicy(.accessory)
         hotKeyMonitor.onEscape = { [weak self] in
             guard let self else { return false }
@@ -239,15 +242,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openInput(_ text: String) {
         cancelInput()
         viewModel.cancelTranslation()
-        panelController.showInput(anchor: .mouse, text: text)
+        panelController.showInput(anchor: .mouse, text: text, fromSettings: true)
     }
 
     private func translateText(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         cancelInput()
-        viewModel.cancelTranslation()
-        viewModel.translateSelection(SelectedText(text: trimmed, anchorRect: nil))
+        viewModel.submitInput(trimmed)
     }
 
     private func configureHotKeys(_ configuration: AppConfiguration) {

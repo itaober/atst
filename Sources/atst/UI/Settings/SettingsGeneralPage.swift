@@ -73,10 +73,10 @@ struct SettingsGeneralPage: View {
     private var screenshotSection: some View {
         SettingsSection(title: L.pick("Screenshot", "截图")) {
             SettingsToggleRow(
-                title: L.pick("Read text on this Mac", "本机识字"),
+                title: L.pick("Read text on this Mac", "在本机识别文字"),
                 subtitle: draft.screenshotUseVisionOCR
-                    ? L.pick("Send recognized text. Ask before sending images.", "先翻译文字，发图前会询问")
-                    : L.pick("Ask before sending each screenshot to AI.", "每次将截图发给 AI 前都会询问"),
+                    ? L.pick("The image stays here. If no text is found, you decide whether to send it", "图片留在本机，认不出字时才问你是否发图")
+                    : L.pick("The image goes to your AI service, after you confirm each time", "每次先问你，同意后把图片发给 AI 服务"),
                 isOn: $draft.screenshotUseVisionOCR,
                 onChange: save
             )
@@ -93,24 +93,13 @@ struct SettingsGeneralPage: View {
     /// so the chip list doubles as a priority list.
     private var ocrLanguagesRow: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L.pick("Recognition languages", "识别语言"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary)
-                    Text(L.pick(
-                        "Tried in order. Add the languages you often capture.",
-                        "按添加顺序优先识别"
-                    ))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-            }
+            SettingsLabel(
+                title: L.pick("Languages in your screenshots", "截图里的语言"),
+                subtitle: L.pick("Earlier ones are tried first", "排在前面的优先识别")
+            )
             languageChipsRow
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .settingsRowInsets()
     }
 
     private var languageChipsRow: some View {
@@ -156,7 +145,8 @@ struct SettingsGeneralPage: View {
                     .strokeBorder(Color.primary.opacity(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
             )
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(unselected.isEmpty)
@@ -204,7 +194,7 @@ struct SettingsGeneralPage: View {
             Divider().padding(.horizontal, 10)
             SettingsNavRow(
                 title: L.pick("Glossary", "术语表"),
-                subtitle: L.pick("Save preferred translations", "保存常用词的固定译法"),
+                subtitle: L.pick("Always translate the terms you choose the same way", "指定词语的译法，每次都照用"),
                 action: openGlossary
             )
         }
@@ -220,7 +210,7 @@ struct SettingsGeneralPage: View {
 
     private var apiSubtitle: String {
         let names = draft.apiProviders.filter(\.enabled).map(\.settingsName)
-        guard !names.isEmpty else { return L.pick("Choose a service", "选择翻译源") }
+        guard !names.isEmpty else { return L.pick("No service chosen yet", "还没有选择翻译服务") }
         let services = names.joined(separator: " · ")
         return draft.apiEnabled ? L.pick("Send text to \(services)", "文字发给 \(services)") : services
     }
@@ -233,15 +223,8 @@ struct SettingsGeneralPage: View {
     ) -> some View {
         HStack(spacing: 8) {
             Button(action: onTap) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 12, weight: .medium))
-                    Text(subtitle)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsLabel(title: title, subtitle: subtitle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -250,16 +233,14 @@ struct SettingsGeneralPage: View {
                 .controlSize(.mini)
                 .labelsHidden()
             Button(action: onTap) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 22, height: 22)
+                SettingsChevron()
+                    .frame(width: 14, height: 22, alignment: .trailing)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .accessibilityLabel(L.pick("Configure \(title)", "配置\(title)"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .settingsRowInsets()
     }
 
     // MARK: - Cache section
@@ -267,62 +248,32 @@ struct SettingsGeneralPage: View {
     private var cacheSection: some View {
         SettingsSection(title: L.pick("Cache", "缓存")) {
             SettingsToggleRow(
-                title: L.pick("Enable cache", "开启缓存"),
-                subtitle: L.pick(
-                    "Save translations locally. Repeat lookups skip the network.",
-                    "本地保存翻译结果，相同查询直接复用。"
-                ),
+                title: L.pick("Reuse past translations", "缓存译文"),
+                subtitle: L.pick("Text you translated before shows up right away", "译过的内容直接显示，不再重新请求"),
                 isOn: $draft.cacheEnabled,
                 onChange: save
             )
             Divider().padding(.horizontal, 10)
-            cacheNumberRow(
+            SettingsNumberRow(
                 title: L.pick("Days to keep", "保留天数"),
-                subtitle: L.pick(
-                    "Older entries are discarded automatically.",
-                    "超过天数的条目会自动清除。"
-                ),
-                value: $draft.cacheTTLDays
+                subtitle: L.pick("Older translations are removed", "更早的译文自动清除"),
+                value: $draft.cacheTTLDays,
+                format: .number,
+                onChange: debouncedSave
             )
             .opacity(draft.cacheEnabled ? 1 : 0.4)
             .disabled(!draft.cacheEnabled)
             Divider().padding(.horizontal, 10)
-            cacheNumberRow(
-                title: L.pick("Max entries", "缓存上限"),
-                subtitle: L.pick(
-                    "Once reached, the least recently used entries are removed.",
-                    "达到上限后，按最久未用清除。"
-                ),
-                value: $draft.cacheMaxEntries
+            SettingsNumberRow(
+                title: L.pick("Translations to keep", "最多保留条数"),
+                subtitle: L.pick("Beyond this, the least recently used go first", "超出后先清除最久没用的"),
+                value: $draft.cacheMaxEntries,
+                format: .number,
+                onChange: debouncedSave
             )
             .opacity(draft.cacheEnabled ? 1 : 0.4)
             .disabled(!draft.cacheEnabled)
         }
-    }
-
-    private func cacheNumberRow(
-        title: String,
-        subtitle: String,
-        value: Binding<Int>
-    ) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            TextField(title, value: value.saving(debouncedSave), format: .number)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 80)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
     }
 
     // MARK: - Other sections (Permissions / General / Hotkeys)
@@ -333,17 +284,18 @@ struct SettingsGeneralPage: View {
                 secureInputWarning
             }
             permissionsSectionInner
-            if let shortcutError {
-                Text(shortcutError).font(.system(size: 11)).foregroundStyle(.orange)
-            } else if recordingTarget != nil {
-                Text(L.pick("Press a shortcut or Esc to cancel.", "按下新组合键，Esc 取消"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            } else if draft.conflictingShortcuts {
-                Text(L.pick("These shortcuts match. Change one to use both.", "快捷键重复，请修改其中一个"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+            Group {
+                if let shortcutError {
+                    SettingsNotice(text: shortcutError, isWarning: true)
+                } else if recordingTarget != nil {
+                    SettingsNotice(text: L.pick("Press a shortcut or Esc to cancel.", "按下新组合键，Esc 取消"))
+                } else if draft.conflictingShortcuts {
+                    SettingsNotice(
+                        text: L.pick("These shortcuts match. Change one to use both.", "快捷键重复，请修改其中一个"), isWarning: true
+                    )
+                }
             }
+            .padding(.horizontal, 4)
         }
     }
 
@@ -390,7 +342,8 @@ struct SettingsGeneralPage: View {
         SettingsSection(title: L.pick("Shortcuts & permissions", "快捷键与权限")) {
             SettingsPermissionRow(
                 title: L.pick("Translate selection", "划词翻译"),
-                requirement: L.pick("Accessibility for shortcuts", "快捷键需辅助功能"),
+                usage: L.pick("Select text, then press the shortcut", "选中文字，再按快捷键"),
+                permission: L.pick("Accessibility", "辅助功能"),
                 granted: accessibilityTrusted,
                 shortcut: draft.textHotKey.displayName,
                 isRecording: recordingTarget == .text,
@@ -400,7 +353,8 @@ struct SettingsGeneralPage: View {
             Divider().padding(.horizontal, 10)
             SettingsPermissionRow(
                 title: L.pick("Translate screenshot", "截图翻译"),
-                requirement: L.pick("Screen recording for capture", "仅截图需屏幕录制"),
+                usage: L.pick("Press the shortcut, then drag over an area", "按快捷键，再框选要翻译的区域"),
+                permission: L.pick("Screen Recording", "屏幕录制"),
                 granted: screenRecordingTrusted,
                 shortcut: draft.screenshotHotKey.displayName,
                 isRecording: recordingTarget == .screenshot,
@@ -414,17 +368,12 @@ struct SettingsGeneralPage: View {
                 Button(L.pick("Try a sample", "试译示例")) { onInput(draft.sampleText) }
             }
             .controlSize(.small)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .settingsRowInsets()
         }
     }
 
     private var generalSection: some View {
         SettingsSection(title: L.pick("General", "通用")) {
-            // Every row shares the same horizontal layout — label (+
-            // optional subtitle) on the left, control pinned to the right
-            // edge — so the section has a consistent visual rhythm rather
-            // than mixing "label above" and "label beside" patterns.
             targetLanguageRow
             Divider().padding(.horizontal, 10)
             secondaryTargetLanguageRow
@@ -439,43 +388,26 @@ struct SettingsGeneralPage: View {
         }
     }
 
-    /// Width applied to every right-aligned control in the General
-    /// section (target-language popup, segmented pickers). Picking a single
-    /// value gives the section a vertical guideline that the eye can
-    /// follow down the right edge. 170pt comfortably fits the longest
-    /// preset label ("繁體中文") at .small picker size with breathing room.
-    private let generalControlWidth: CGFloat = 170
-
     private var targetLanguageRow: some View {
-        languagePickerRow(
+        languageRow(
             title: L.pick("Translate into", "目标语言"),
-            subtitle: nil,
+            subtitle: L.pick("Text is translated into this language", "平时把文字译成这种语言"),
             reverse: false
         )
-        .disabled(settingsStore.overrides.locks(\.targetLanguage))
     }
 
     private var secondaryTargetLanguageRow: some View {
-        let name = LanguageCode.bcp47(from: draft.targetLanguage)
-            .map { LanguageDetector.displayName(for: $0) } ?? draft.targetLanguage
-        return languagePickerRow(
+        let name = TargetLanguagePreset.displayName(draft.targetLanguage)
+        return languageRow(
             title: L.pick("Reverse translation", "反向翻译"),
-            subtitle: L.pick("When the source is \(name)", "原文是\(name)时译成"),
+            subtitle: L.pick("For text already in \(name)", "原文已是\(name)时，改译成这种语言"),
             reverse: true
         )
-        .disabled(settingsStore.overrides.locks(\.targetLanguage))
     }
 
-    /// Native SwiftUI `Picker` so the chevron / hover background / focus
-    /// ring come from AppKit. A saved free-form value not in the preset list
-    /// is prepended above a divider so historical configs keep their
-    /// selection visible.
-    ///
-    /// `.menu`-style Pickers don't stretch to fill `.frame(width:)` — the
-    /// popup button hugs its longest option label — so the picker sits in a
-    /// trailing-aligned fixed-width container to share the right edge with
-    /// the segmented controls below.
-    private func languagePickerRow(title: String, subtitle: String?, reverse: Bool) -> some View {
+    /// A saved free-form value not in the preset list is prepended above a
+    /// divider so historical configs keep their selection visible.
+    private func languageRow(title: String, subtitle: String, reverse: Bool) -> some View {
         let selection = Binding<String>(
             get: { reverse ? draft.secondaryTargetLanguage : draft.targetLanguage },
             set: { language in
@@ -485,125 +417,52 @@ struct SettingsGeneralPage: View {
         )
         let isCustom = !selection.wrappedValue.isEmpty
             && !TargetLanguagePreset.all.contains(selection.wrappedValue)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
+        return SettingsMenuRow(title: title, subtitle: subtitle, selection: selection) {
+            if reverse {
+                Text(L.pick("Off", "关闭")).tag("")
+                Divider()
             }
-            Spacer(minLength: 8)
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                Picker(title, selection: selection) {
-                    if reverse {
-                        Text(L.pick("Off", "关闭")).tag("")
-                        Divider()
-                    }
-                    if isCustom {
-                        Text(selection.wrappedValue).tag(selection.wrappedValue)
-                        Divider()
-                    }
-                    ForEach(TargetLanguagePreset.all, id: \.self) { preset in
-                        Text(preset)
-                            .tag(preset)
-                            .disabled(reverse && preset == draft.targetLanguage)
-                    }
-                }
-                .labelsHidden()
-                // .small (not .mini): the language is the most-changed value
-                // in this section, so its text should read as clearly as
-                // the row label next to it.
-                .controlSize(.small)
-                .fixedSize()
+            if isCustom {
+                Text(selection.wrappedValue).tag(selection.wrappedValue)
+                Divider()
             }
-            .frame(width: generalControlWidth, alignment: .trailing)
+            ForEach(TargetLanguagePreset.all, id: \.self) { preset in
+                Text(TargetLanguagePreset.displayName(preset))
+                    .tag(preset)
+                    .disabled(reverse && preset == draft.targetLanguage)
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .disabled(settingsStore.overrides.locks(\.targetLanguage))
     }
 
     private var uiLanguageRow: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L.pick("Interface Language", "界面语言"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text(L.pick("Auto follows the system", "自动跟随系统"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            // Same right-aligned container as targetLanguageRow:
-            // `.pickerStyle(.segmented).frame(width:)` doesn't force the
-            // control to expand to the requested width — it hugs its
-            // segment-content widths instead, so a row with longer
-            // labels (e.g. "English") would render visibly wider than a
-            // row with shorter labels (e.g. "浅色"). Wrapping in a
-            // Spacer + fixed-width trailing container pins the right
-            // edge of every General-section control to the same x.
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                Picker(L.pick("Interface language", "界面语言"), selection: $draft.uiLanguage.saving(save)) {
-                    Text(L.pick("Auto", "自动")).tag(UILanguage.auto)
-                    Text("English").tag(UILanguage.english)
-                    Text("中文").tag(UILanguage.chinese)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.mini)
-                .fixedSize()
-            }
-            .frame(width: generalControlWidth, alignment: .trailing)
+        SettingsMenuRow(
+            title: L.pick("Interface language", "界面语言"),
+            subtitle: L.pick("Used in settings and the translation window", "设置和翻译浮窗显示的语言"),
+            selection: $draft.uiLanguage.saving(save)
+        ) {
+            Text(L.pick("Same as macOS", "跟随系统")).tag(UILanguage.auto)
+            Text("English").tag(UILanguage.english)
+            Text("中文").tag(UILanguage.chinese)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
     }
 
     private var appearanceRow: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L.pick("Appearance", "外观"))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text(L.pick("Auto follows the system", "自动跟随系统"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            // Same right-aligned container as uiLanguageRow — segmented
-            // pickers hug their segment-content widths, so different
-            // labels per row produce different physical widths unless
-            // pinned to a trailing-aligned fixed-width parent.
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                Picker(L.pick("Appearance", "外观"), selection: $draft.appearanceMode.saving(save)) {
-                    Text(L.pick("Auto", "自动")).tag(AppearanceMode.auto)
-                    Text(L.pick("Light", "浅色")).tag(AppearanceMode.light)
-                    Text(L.pick("Dark", "深色")).tag(AppearanceMode.dark)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.mini)
-                .fixedSize()
-            }
-            .frame(width: generalControlWidth, alignment: .trailing)
+        SettingsMenuRow(
+            title: L.pick("Appearance", "外观"),
+            subtitle: L.pick("Light or dark windows", "设置和翻译浮窗的明暗"),
+            selection: $draft.appearanceMode.saving(save)
+        ) {
+            Text(L.pick("Same as macOS", "跟随系统")).tag(AppearanceMode.auto)
+            Text(L.pick("Light", "浅色")).tag(AppearanceMode.light)
+            Text(L.pick("Dark", "深色")).tag(AppearanceMode.dark)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
     }
 
     private var pinnedNoteFollowsRow: some View {
         SettingsToggleRow(
-            title: L.pick("Notes on all desktops", "便签跨桌面显示"),
-            subtitle: L.pick(
-                "Keep pinned notes visible after switching Space",
-                "切换桌面后便签依然可见"
-            ),
+            title: L.pick("Pinned notes on all desktops", "固定的译文跟随桌面"),
+            subtitle: L.pick("They follow you when you switch desktops", "用图钉固定后，切换桌面也能看到"),
             isOn: $draft.pinnedNoteFollowsAcrossSpaces,
             onChange: save
         )
@@ -611,7 +470,7 @@ struct SettingsGeneralPage: View {
 
     private var launchAtLoginRow: some View {
         SettingsToggleRow(
-            title: L.pick("Launch at login", "登录时自动启动"),
+            title: L.pick("Open at login", "开机自动启动"),
             subtitle: launchAtLoginSubtitle,
             isOn: $draft.launchAtLogin,
             onChange: save
@@ -627,7 +486,7 @@ struct SettingsGeneralPage: View {
                 "请在 系统设置 → 通用 → 登录项 中批准 atst"
             )
         }
-        return L.pick("Start atst in the menu bar when you log in", "登录后自动在菜单栏启动")
+        return L.pick("atst is ready in the menu bar after you log in", "登录 Mac 后自动出现在菜单栏")
     }
 
     // MARK: - Hotkey recording
@@ -713,6 +572,27 @@ enum TargetLanguagePreset {
         "Português",
         "Русский"
     ]
+
+    /// Languages a source text can be read as. Chinese appears once because
+    /// services tell the scripts apart on their own.
+    static let sourceCodes: [String] = all.compactMap(primaryCode).reduce(into: []) { codes, code in
+        if !codes.contains(code) { codes.append(code) }
+    }
+
+    static func primaryCode(_ language: String) -> String? {
+        LanguageCode.bcp47(from: language).map(LanguageDetector.primary)
+    }
+
+    /// Name in the interface language. A custom language typed in an older
+    /// version is shown as it was entered.
+    static func displayName(_ language: String) -> String {
+        switch LanguageCode.bcp47(from: language) {
+        case "zh-CN": return L.pick("Simplified Chinese", "简体中文")
+        case "zh-TW": return L.pick("Traditional Chinese", "繁体中文")
+        case let code?: return LanguageDetector.displayName(for: code)
+        case nil: return language
+        }
+    }
 }
 
 /// Small removable pill used to display selected OCR languages. Reads as a

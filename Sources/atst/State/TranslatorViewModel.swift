@@ -4,6 +4,11 @@ import Foundation
 @MainActor
 final class TranslatorViewModel: ObservableObject {
     typealias ProviderBuilder = (TranslationProviderID, AppConfiguration) -> (any TranslationProvider)?
+    enum BackDestination { case settings, result, input }
+    private enum PageOrigin {
+        case settings
+        case result(TranslationRun)
+    }
     typealias ImageTranslation = (AppConfiguration, Data, @escaping @MainActor (String) -> Void) async throws -> String
 
     @Published private(set) var state: TranslationState = .idle
@@ -20,6 +25,9 @@ final class TranslatorViewModel: ObservableObject {
     private var activeRun: TranslationRun?
     private var observation: AnyCancellable?
     private var pendingImage: (data: Data, endpoint: URL)?
+    private var origin: PageOrigin?
+    private var resultCameFromInput = false
+    private(set) var isGoingBack = false
 
     init(
         settingsStore: SettingsStore,
@@ -43,11 +51,19 @@ final class TranslatorViewModel: ObservableObject {
         try await selectedTextProvider.selectedText()
     }
 
-    private func replace(with newState: TranslationState) {
+    private func stopRun() {
         observation = nil
         activeRun?.cancel()
         activeRun = nil
         pendingImage = nil
+    }
+
+    private func replace(with newState: TranslationState) {
+        stopRun()
+        if case .result(let run) = origin { run.cancel() }
+        origin = nil
+        resultCameFromInput = false
+        isGoingBack = false
         inputText = ""
         state = newState
     }
@@ -68,42 +84,112 @@ final class TranslatorViewModel: ObservableObject {
 
     func showError(_ error: Error) { replace(with: .failure(DisplayError(error))) }
 
-    func showInput(text: String = "") {
+    func showInput(text: String = "", fromSettings: Bool = false) {
         replace(with: .input)
         inputText = text
+        origin = fromSettings ? .settings : nil
+    }
+
+    /// Opens the editor on top of the current result. The result keeps running
+    /// so going back never repeats a request.
+    func editSource(_ text: String) {
+        guard let run = activeRun else { return showInput(text: text) }
+        cover(run)
+        inputText = text
+        state = .input
+    }
+
+    func editGlossary() {
+        guard let run = activeRun, case .text(let segments) = run.state, GlossaryEntry.canSave(segments.source) else { return }
+        let first = segments.allSegments.lazy.compactMap { segment -> String? in
+            guard case .success(let output, _, _, _) = segment.state else { return nil }
+            return output.items.first
+        }.first ?? ""
+        let saved = configuration.glossary.first { $0.matches(segments.source, target: segments.targetLanguage) }
+        cover(run)
+        state = .glossary(saved ?? .init(source: segments.source, translation: first, targetLanguage: segments.targetLanguage))
+    }
+
+    /// Back on the result, the term shows above the other translations when it
+    /// applies to this text, the same way the next lookup will show it.
+    func saveGlossary(_ term: GlossaryEntry) throws {
+        guard case .glossary = state, case .result(let run) = origin else { return }
+        var config = settingsStore.configuration
+        config.saveTerm(term)
+        try settingsStore.save(config)
+        if case .text(var segments) = run.state, term.matches(segments.source, target: segments.targetLanguage) {
+            segments.api.removeAll { $0.id == .glossary }
+            segments.api.insert(glossarySegment(term.translation), at: 0)
+            run.state = .text(segments)
+        }
+        goBack()
+    }
+
+    private func cover(_ run: TranslationRun) {
+        observation = nil
+        activeRun = nil
+        origin = .result(run)
+        isGoingBack = false
+    }
+
+    func submitInput(_ text: String) {
+        resultCameFromInput = true
+        isGoingBack = false
+        translate(text, ocrLines: nil)
+    }
+
+    var backDestination: BackDestination? {
+        guard state.takesTyping else { return resultCameFromInput ? .input : nil }
+        switch origin {
+        case .settings: return .settings
+        case .result: return .result
+        case nil: return nil
+        }
+    }
+
+    func goBack() {
+        switch backDestination {
+        case .input:
+            stopRun()
+            resultCameFromInput = false
+            isGoingBack = true
+            state = .input
+        case .result:
+            guard case .result(let run) = origin else { return }
+            origin = nil
+            isGoingBack = true
+            track(run)
+        case .settings, nil:
+            return
+        }
     }
 
     func translateSelection(_ selection: SelectedText, ocrLines: String? = nil) {
+        replace(with: .idle)
         translate(selection.text, ocrLines: ocrLines)
     }
 
     func changeTarget(to language: String) {
         guard case .text(let segments) = state, language != segments.targetLanguage,
               TargetLanguagePreset.all.contains(language) else { return }
-        translate(segments.source, ocrLines: segments.ocrLines, target: language)
+        translate(segments.source, ocrLines: segments.ocrLines, choice: .init(source: segments.choice.source, target: language))
+    }
+
+    /// nil returns to automatic detection.
+    func changeSource(to code: String?) {
+        guard case .text(let segments) = state, code != segments.choice.source else { return }
+        let target = segments.choice.target.flatMap { TargetLanguagePreset.primaryCode($0) == code ? nil : $0 }
+        translate(segments.source, ocrLines: segments.ocrLines, choice: .init(source: code, target: target))
     }
 
     func refresh() {
         guard case .text(let segments) = state else { return }
-        translate(segments.source, ocrLines: segments.ocrLines, target: segments.targetLanguage, bypassCache: true)
+        translate(segments.source, ocrLines: segments.ocrLines, choice: segments.choice, bypassCache: true)
     }
 
     func showGeneralSettings() { settingsStore.requestedPage = .general }
     func showOnlineSettings() { settingsStore.requestedPage = .online }
     func showAISettings() { settingsStore.requestedPage = .ai }
-
-    func prepareGlossary() {
-        guard case .text(let segments) = state, GlossaryEntry.canSave(segments.source) else { return }
-        let first = segments.allSegments.compactMap { segment -> String? in
-            guard case .success(let output, _, _, _) = segment.state else { return nil }
-            return output.items.first
-        }.first ?? ""
-        settingsStore.pendingTerm = GlossaryEntry(
-            source: segments.source, translation: first,
-            targetLanguage: segments.targetLanguage
-        )
-        settingsStore.requestedPage = .glossary
-    }
 
     func disableAPIProvider(_ id: TranslationProviderID) {
         var config = settingsStore.configuration
@@ -129,11 +215,22 @@ final class TranslatorViewModel: ObservableObject {
               case .failure = segment.state, enabledIDs.contains(id) else { return }
         var config = configuration
         config.targetLanguage = segments.targetLanguage
+        config.sourceLanguage = segments.choice.source
         guard let provider = makeProvider(id, config) else { return }
         run.update(id, .loading)
         stats.recordTranslation()
         stats.recordCacheMiss()
         start(provider, run: run, text: segments.source, key: cacheKey(id, segments.source, config))
+    }
+
+    private func glossarySegment(_ translation: String) -> ProviderSegment {
+        ProviderSegment(
+            id: .glossary, displayName: L.pick("Glossary", "术语表"), modelHint: nil,
+            state: .success(
+                output: .init(result: translation, items: [translation]),
+                latencyMs: nil, fromCache: false, cacheInfo: nil
+            )
+        )
     }
 
     private var enabledIDs: [TranslationProviderID] {
@@ -142,26 +239,23 @@ final class TranslatorViewModel: ObservableObject {
         return ids
     }
 
-    private func translate(_ raw: String, ocrLines: String?, target: String? = nil, bypassCache: Bool = false) {
+    private func translate(_ raw: String, ocrLines: String?, choice: LanguageChoice = .init(), bypassCache: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return showInput() }
         guard text.utf8.count <= TranslationInput.maxBytes else { return showInput(text: text) }
-        replace(with: .idle)
+        stopRun()
+        state = .idle
         var config = configuration
-        let detected = LanguageDetector.detect(text)
-        let source = detected.flatMap { $0.confidence >= 0.5 ? $0.code : nil }
-        config.targetLanguage = target ?? automaticTarget(text, source: source)
+        let detected = LanguageDetector.detect(text).flatMap { $0.confidence >= 0.5 ? $0.code : nil }
+        let source = choice.source ?? detected
+        config.sourceLanguage = choice.source
+        config.targetLanguage = choice.target ?? automaticTarget(text, source: source, isChosen: choice.source != nil)
         var segments = TextSegments(
             source: text, api: [], ai: nil, ocrLines: ocrLines,
-            sourceLanguage: source, targetLanguage: config.targetLanguage
+            sourceLanguage: source, targetLanguage: config.targetLanguage, choice: choice
         )
-        if let code = LanguageCode.bcp47(from: config.targetLanguage),
-           let match = config.glossary.first(where: { $0.id == .init(source: text, language: code) }) {
-            let output = TranslationOutput(result: match.translation, items: [match.translation])
-            segments.api = [ProviderSegment(
-                id: .glossary, displayName: L.pick("Glossary", "术语表"), modelHint: nil,
-                state: .success(output: output, latencyMs: nil, fromCache: false, cacheInfo: nil)
-            )]
+        if let match = config.glossary.first(where: { $0.matches(text, target: config.targetLanguage) }) {
+            segments.api = [glossarySegment(match.translation)]
             stats.recordTranslation()
             track(TranslationRun(.text(segments)))
             return
@@ -194,14 +288,14 @@ final class TranslatorViewModel: ObservableObject {
         }
     }
 
-    private func automaticTarget(_ text: String, source: String?) -> String {
+    private func automaticTarget(_ text: String, source: String?, isChosen: Bool) -> String {
         let primary = configuration.targetLanguage
         let secondary = configuration.secondaryTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !secondary.isEmpty, secondary != primary, let code = LanguageCode.bcp47(from: primary) else {
             return primary
         }
         let target = LanguageDetector.primary(code)
-        if target == "zh", text.count == 1, text.unicodeScalars.first?.properties.isIdeographic == true {
+        if !isChosen, target == "zh", text.count == 1, text.unicodeScalars.first?.properties.isIdeographic == true {
             return secondary
         }
         guard let source else { return primary }
@@ -242,7 +336,9 @@ final class TranslatorViewModel: ObservableObject {
         if id == .ai {
             return TranslationCache.makeAIKey(text: text, configuration: config)
         }
-        return TranslationCache.makeProviderKey(providerID: id, text: text, targetLanguage: config.targetLanguage)
+        return TranslationCache.makeProviderKey(
+            providerID: id, text: text, sourceLanguage: config.sourceLanguage, targetLanguage: config.targetLanguage
+        )
     }
 
     private static func shouldCache(source: String, output: TranslationOutput) -> Bool {

@@ -10,10 +10,10 @@ struct SettingsAIPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SettingsSection(title: L.pick("AI translation", "AI 翻译")) {
+                SettingsSection {
                     SettingsToggleRow(
                         title: L.pick("Enable AI translation", "启用 AI 翻译"),
-                        subtitle: L.pick("Sends text to your configured service.", "文字发给你配置的服务"),
+                        subtitle: L.pick("Text goes to the service you set up below", "文字会发给下面填写的服务"),
                         isOn: $draft.aiEnabled,
                         onChange: save
                     )
@@ -23,27 +23,27 @@ struct SettingsAIPage: View {
                 SettingsSection(title: L.pick("Output", "译文")) {
                     SettingsNavRow(
                         title: L.pick("Translation preferences", "翻译偏好"),
-                        subtitle: L.pick("Customize translation and explanation rules", "自定义翻译和释义规则"),
+                        subtitle: L.pick("Set the tone, wording and what to explain", "自定义语气、用词和注释要求"),
                         action: openPromptsPage
                     )
                     Divider().padding(.horizontal, 10)
                     SettingsToggleRow(
                         title: L.pick("Phonetics", "音标"),
-                        subtitle: L.pick("Show IPA for English words", "英文单词显示国际音标"),
+                        subtitle: L.pick("Show how an English word is pronounced", "翻译英文单词时显示国际音标"),
                         isOn: $draft.phoneticEnabled,
                         onChange: save
                     )
                     Divider().padding(.horizontal, 10)
                     SettingsToggleRow(
                         title: L.pick("Smart explanations", "智能注释"),
-                        subtitle: L.pick("Explain words, idioms and technical terms", "解释词义、习语和术语"),
+                        subtitle: L.pick("Explain words and idioms under the translation", "在译文下面解释词义、习语和术语"),
                         isOn: $draft.smartExplanationEnabled,
                         onChange: save
                     )
                     Divider().padding(.horizontal, 10)
                     SettingsToggleRow(
-                        title: L.pick("Expand by default", "展开注释"),
-                        subtitle: L.pick("Show explanations automatically", "自动展开智能注释"),
+                        title: L.pick("Open explanations right away", "默认展开注释"),
+                        subtitle: L.pick("Turn off to open them with a click", "关闭后点一下译文旁的箭头再看"),
                         isOn: $draft.smartExplanationExpandedByDefault,
                         onChange: save
                     )
@@ -59,33 +59,33 @@ struct SettingsAIPage: View {
     private var modelSection: some View {
         let overrides = settingsStore.overrides
         let locked = overrides.locks(\.baseURL) || overrides.locks(\.apiKey)
-        return SettingsSection(title: L.pick("OpenAI-compatible service", "OpenAI 兼容服务")) {
+        return SettingsSection(title: L.pick("AI service · OpenAI-compatible", "AI 服务 · 兼容 OpenAI 接口")) {
             SettingsTextRow(
                 title: L.pick("Service address", "服务地址"),
+                subtitle: L.pick("The base URL your provider gives you, or a server on this Mac", "服务商提供的接口地址，也可以是本机模型"),
                 text: $draft.baseURL,
                 placeholder: "http://localhost:11434/v1",
                 onChange: debouncedSave
             )
             .disabled(locked)
             if draft.chatCompletionsURL == nil {
-                Text(L.pick("Use HTTPS or a local server.", "请使用 HTTPS 或本机服务"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                SettingsNotice(text: L.pick("Use an HTTPS address or a server on this Mac.", "请填写 HTTPS 地址，或本机服务的地址"), isWarning: true)
+                    .padding(.horizontal, 10)
             }
-            SettingsSecureRow(
-                title: L.pick("API key · saved in Keychain", "访问密钥 · 保存到钥匙串"),
+            SettingsTextRow(
+                title: L.pick("API key", "API 密钥"),
+                subtitle: L.pick("Kept in your Mac's Keychain", "保存在系统钥匙串"),
                 text: $draft.apiKey,
                 placeholder: L.pick("Optional for local models", "本机模型可留空"),
+                isSecure: true,
                 onChange: debouncedSave
             )
             .disabled(locked || draft.chatCompletionsURL == nil)
             if !locked && !draft.access.ai.isEmpty && draft.apiKey.isEmpty {
-                Text(L.pick(
+                SettingsNotice(text: L.pick(
                     "Your previous key stays with its original service. Enter a new one if needed.",
                     "原密钥仅用于原服务。新服务如需密钥，请重新填写。"
                 ))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
             }
             SettingsTextRow(
@@ -96,27 +96,20 @@ struct SettingsAIPage: View {
             )
             .disabled(overrides.locks(\.textModel))
             SettingsTextRow(
-                title: L.pick("Vision model", "截图模型"),
+                title: L.pick("Screenshot model", "截图模型"),
+                subtitle: L.pick("Reads screenshots when no text is found on this Mac", "本机认不出截图里的字时，用它看图翻译"),
                 text: $draft.screenshotModel,
                 placeholder: L.pick("Optional · must support images", "选填，需支持图片输入"),
                 onChange: debouncedSave
             )
             .disabled(overrides.locks(\.screenshotModel))
-            HStack(spacing: 10) {
-                Text(L.pick("Response timeout", "等待响应"))
-                    .font(.system(size: 12, weight: .medium))
-                Spacer(minLength: 8)
-                TextField("10", value: $draft.timeoutSeconds.saving(debouncedSave), format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 60)
-                Text(L.pick("s", "秒"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            SettingsNumberRow(
+                title: L.pick("Longest wait, in seconds", "最长等待秒数"),
+                subtitle: L.pick("Stops if the service has not answered by then", "超过后提示超时，可以重试"),
+                value: $draft.timeoutSeconds,
+                format: .number,
+                onChange: debouncedSave
+            )
         }
     }
 }
@@ -130,11 +123,13 @@ struct SettingsAITrial: View {
     var body: some View {
         let host = draft.chatCompletionsURL?.host
         let canTry = host != nil && !draft.textModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(draft.sampleText)
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
+        return SettingsSection {
+            SettingsRow(
+                title: L.pick("Try these settings", "试试当前设置"),
+                subtitle: canTry
+                    ? L.pick("Sends “\(draft.sampleText)” to \(host ?? "")", "把「\(draft.sampleText)」发给 \(host ?? "")")
+                    : L.pick("Enter an address and a text model first", "请先填写服务地址和翻译模型")
+            ) {
                 Button(task == nil ? L.pick("Test model", "试译示例") : L.pick("Cancel", "取消")) {
                     if task != nil { cancel() } else { run() }
                 }
@@ -145,15 +140,11 @@ struct SettingsAITrial: View {
                 Text(verbatim: result)
                     .font(.system(size: 12))
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
             }
-            Text(canTry
-                ? L.pick("Sends this sample to \(host ?? "")", "示例将发给 \(host ?? "")")
-                : L.pick("Enter an address and a text model first.", "请先填写服务地址和翻译模型"))
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 4)
         .onReceive(settingsStore.didClosePanel) { cancel() }
         .onDisappear { cancel() }
         .onChange(of: draft) { cancel() }

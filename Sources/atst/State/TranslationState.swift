@@ -10,12 +10,20 @@ struct ImageConsent: Equatable {
 enum TranslationState: Equatable {
     case idle
     case input
+    case glossary(GlossaryEntry)
     case imageConfirmation(ImageConsent)
     case text(TextSegments)
     case screenshotLoading(message: String, model: String, source: String)
     case screenshotStreaming(raw: String, output: TranslationOutput, model: String, source: String)
     case screenshotSuccess(output: TranslationOutput, source: String, model: String)
     case failure(DisplayError)
+}
+
+/// Languages picked in the header for one translation. nil follows detection
+/// and the settings.
+struct LanguageChoice: Equatable {
+    var source: String?
+    var target: String?
 }
 
 struct TextSegments: Equatable {
@@ -26,12 +34,7 @@ struct TextSegments: Equatable {
     var bothDisabled: Bool { api.isEmpty && ai == nil }
     var sourceLanguage: String? = nil
     var targetLanguage: String = ""
-
-    var languagePairLabel: String? {
-        guard !targetLanguage.isEmpty else { return nil }
-        let label = sourceLanguage.map(LanguageDetector.displayName(for:)) ?? L.pick("Auto", "自动检测")
-        return "\(label) → \(targetLanguage)"
-    }
+    var choice = LanguageChoice()
 
     var hasAnyContent: Bool {
         if let ai = ai, ai.state.hasContent { return true }
@@ -83,7 +86,7 @@ enum SegmentState: Equatable {
 extension TranslationState {
     var hasUnfinishedWork: Bool {
         switch self {
-        case .input, .imageConfirmation, .screenshotLoading, .screenshotStreaming:
+        case .input, .glossary, .imageConfirmation, .screenshotLoading, .screenshotStreaming:
             return true
         case .text(let segments):
             return segments.allSegments.contains {
@@ -97,9 +100,17 @@ extension TranslationState {
         }
     }
 
+    var takesTyping: Bool {
+        switch self {
+        case .input, .glossary: return true
+        default: return false
+        }
+    }
+
     var sourceText: String {
         switch self {
         case .text(let segments): return segments.source
+        case .glossary(let term): return term.source
         case .screenshotLoading(_, _, let source),
              .screenshotStreaming(_, _, _, let source),
              .screenshotSuccess(_, let source, _):
@@ -123,7 +134,7 @@ extension TranslationState {
         case .screenshotStreaming(_, let output, _, _),
              .screenshotSuccess(let output, _, _):
             return output
-        case .idle, .input, .imageConfirmation, .screenshotLoading, .failure:
+        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure:
             return .empty
         }
     }
@@ -133,6 +144,7 @@ struct DisplayError: Equatable {
     var title: String
     var message: String?
     var canRetake = false
+    var isFixedInSettings = false
 
     init(_ error: Error) {
         let fallback = L.pick("Something went wrong", "出错了")
@@ -143,6 +155,7 @@ struct DisplayError: Equatable {
             }
             title = localizedError.errorDescription ?? fallback
             message = localizedError.recoverySuggestion
+            isFixedInSettings = localizedError.isFixedInSettings
         } else {
             title = fallback
             message = L.pick("Try again.", "请重试。")

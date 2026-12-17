@@ -20,9 +20,12 @@ final class AIRequestTests: XCTestCase {
             do {
                 _ = try await client.stream(model: "example", messages: [message]) { _ in }
                 XCTFail("Incomplete stream reported success")
-            } catch AppError.incompleteTranslation {
+            } catch AppError.emptyTranslation {
+                XCTAssertEqual(path, "empty")
+            } catch AppError.aiReplyInterrupted {
+                XCTAssertEqual(path, "interrupted")
             } catch {
-                XCTFail("Expected incomplete translation")
+                XCTFail("Unexpected failure for \(path)")
             }
         }
     }
