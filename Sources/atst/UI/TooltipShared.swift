@@ -259,6 +259,14 @@ private struct PanelHelp: NSViewRepresentable {
     }
 }
 
+extension View {
+    /// SwiftUI's `onHover` stays silent while atst is in the background,
+    /// which is how every floating window is used.
+    func onPointerHover(_ action: @escaping (Bool) -> Void) -> some View {
+        background(PointerTracker(onChange: action))
+    }
+}
+
 /// SwiftUI's `onHover` stays silent while atst is in the background, which is
 /// how every tooltip is used, so the pointer is tracked by AppKit directly.
 private struct PointerTracker: NSViewRepresentable {

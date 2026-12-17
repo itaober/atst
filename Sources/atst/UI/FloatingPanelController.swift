@@ -86,6 +86,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
             popover.animates = false
             popover.close()
         }
+        closeUnpinnedWindows()
         anchorWindow.setFrame(rect, display: false)
         anchorWindow.orderFrontRegardless()
         popover.animates = true
@@ -108,12 +109,22 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     }
 
     /// Esc handler fed by the global hotkey tap. The popover is shown without
-    /// becoming key, so a local key monitor would never see Esc.
+    /// becoming key, so a local key monitor would never see Esc. An unpinned
+    /// window goes the same way as a popover.
     @discardableResult
     func closeIfVisible() -> Bool {
-        guard popover.isShown else { return false }
-        close()
-        return true
+        if popover.isShown {
+            close()
+            return true
+        }
+        return closeUnpinnedWindows()
+    }
+
+    @discardableResult
+    private func closeUnpinnedWindows() -> Bool {
+        let unpinned = pinnedWindows.filter { !$0.isPinned }
+        unpinned.forEach { $0.close() }
+        return !unpinned.isEmpty
     }
 
     func showInput(anchor: FloatingPanelAnchor, text: String = "", fromSettings: Bool = false) {
@@ -420,12 +431,16 @@ private final class PinnedWindowController {
     private let viewModel: TranslatorViewModel
     private let panel = PinnedPanel()
     private let layout = TooltipLayout()
+    private let windowState = PinnedWindowState()
     private var stateObserver: AnyCancellable?
     private var moveObserver: NSObjectProtocol?
+    private var outsideClickGlobalMonitor: Any?
+    private var outsideClickLocalMonitor: Any?
 
     var onClose: (() -> Void)?
     var window: NSWindow { panel }
     var hasUnfinishedWork: Bool { viewModel.state.hasUnfinishedWork }
+    var isPinned: Bool { windowState.isPinned }
 
     init(viewModel: TranslatorViewModel, onOpenSettings: @escaping () -> Void, onRetake: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -433,13 +448,13 @@ private final class PinnedWindowController {
         let view = TranslationResultView(
             viewModel: viewModel,
             layout: layout,
-            isPinned: true,
+            window: windowState,
             onClose: { [weak self] in self?.close() },
             onContentSizeChange: { [weak panel] size in
                 guard size.width > 1, size.height > 1 else { return }
                 panel?.setContentSize(size)
             },
-            onPin: { [weak self] in self?.close() },
+            onPin: { [weak self] in self?.togglePinned() },
             onRetake: onRetake,
             onOpenSettings: onOpenSettings,
             onSubmitInput: { [weak viewModel] text in viewModel?.submitInput(text) },
@@ -461,6 +476,7 @@ private final class PinnedWindowController {
 
     deinit {
         if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+        [outsideClickGlobalMonitor, outsideClickLocalMonitor].compactMap { $0 }.forEach(NSEvent.removeMonitor)
     }
 
     func owns(_ other: NSWindow?) -> Bool { other === panel }
@@ -481,9 +497,30 @@ private final class PinnedWindowController {
     }
 
     func close() {
+        stopOutsideClickMonitors()
         viewModel.cancelTranslation()
         panel.orderOut(nil)
         onClose?()
+    }
+
+    /// Unpinned, the window closes on a click elsewhere, like the popover.
+    private func togglePinned() {
+        windowState.isPinned.toggle()
+        if windowState.isPinned { return stopOutsideClickMonitors() }
+        outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        }
+        outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, event.window !== self.panel else { return event }
+            self.close()
+            return event
+        }
+    }
+
+    private func stopOutsideClickMonitors() {
+        [outsideClickGlobalMonitor, outsideClickLocalMonitor].compactMap { $0 }.forEach(NSEvent.removeMonitor)
+        outsideClickGlobalMonitor = nil
+        outsideClickLocalMonitor = nil
     }
 
     func setFollowsAcrossSpaces(_ enabled: Bool) {

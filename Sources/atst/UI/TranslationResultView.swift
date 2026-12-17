@@ -4,9 +4,9 @@ import SwiftUI
 struct TranslationResultView: View {
     @ObservedObject var viewModel: TranslatorViewModel
     @ObservedObject var layout: TooltipLayout
-    /// A pinned window shows the same page without the arrow; the pin in its
-    /// bar unpins, which closes the window.
-    var isPinned = false
+    /// Set when the page sits in its own window after pinning or a drag. The
+    /// window shows the same page without the arrow.
+    var window: PinnedWindowState?
     var onClose: () -> Void
     var onContentSizeChange: (CGSize) -> Void = { _ in }
     var onPin: () -> Void = {}
@@ -21,17 +21,22 @@ struct TranslationResultView: View {
     @State private var showLines = false
     @FocusState private var inputFocused: Bool
 
+    /// Text carries about 2pt of leading above its ink, and the bar's 22pt
+    /// controls about 5pt below their glyphs, so these leave about 15pt to
+    /// what is drawn at the top and bottom.
     private enum Metric {
         static let inset: CGFloat = 16
+        static let top: CGFloat = 13
+        static let bottom: CGFloat = 15
         static let spacing: CGFloat = 12
-        static let barGap: CGFloat = 5
+        static let barAbove: CGFloat = 5
+        static let barBelow: CGFloat = 10
         static let controlHeight: CGFloat = 22
         static let cornerRadius: CGFloat = 10
 
-        /// Height around the scrolling content: both insets, or the top inset
-        /// and the bar, whose controls sit closer to the edge than the content.
+        /// Height around the scrolling content.
         static func chrome(withBar: Bool) -> CGFloat {
-            withBar ? inset + spacing + 1 + barGap * 2 + controlHeight : inset * 2
+            top + (withBar ? spacing + 1 + barAbove + controlHeight + barBelow : bottom)
         }
     }
 
@@ -51,20 +56,28 @@ struct TranslationResultView: View {
                         .padding(.top, Metric.spacing)
                     actionBar
                         .frame(height: Metric.controlHeight)
-                        .padding(.vertical, Metric.barGap)
+                        .padding(.top, Metric.barAbove)
+                        .padding(.bottom, Metric.barBelow)
                 }
             }
             .frame(width: preferredTooltipWidth - Metric.inset * 2)
             // Inside the clip, so hover backgrounds that reach into the inset stay whole.
-            .padding([.horizontal, .top], Metric.inset)
-            .padding(.bottom, showsActionBar ? 0 : Metric.inset)
+            .padding(.horizontal, Metric.inset)
+            .padding(.top, Metric.top)
+            .padding(.bottom, showsActionBar ? 0 : Metric.bottom)
         }
         .animation(glide, value: page)
         .modifier(GlidingFrame(width: preferredTooltipWidth))
         .animation(glide, value: preferredTooltipWidth)
         .fixedSize(horizontal: false, vertical: true)
         .background {
-            if isPinned { PinnedSurface(cornerRadius: Metric.cornerRadius) }
+            if let window {
+                PinnedSurface(cornerRadius: Metric.cornerRadius)
+                    .onPointerHover { window.isPointerInside = $0 }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let window, !viewModel.state.takesTyping { WindowCloseButton(state: window, action: onClose) }
         }
         .readSize(onContentSizeChange)
         .onReceive(viewModel.$state) { state in
@@ -93,7 +106,7 @@ struct TranslationResultView: View {
     }
 
     private var showsActionBar: Bool {
-        if isPinned { return !viewModel.state.takesTyping }
+        if window != nil { return !viewModel.state.takesTyping }
         switch viewModel.state {
         case .text: return true
         case .screenshotStreaming, .screenshotSuccess: return viewModel.state.canPin
@@ -127,8 +140,8 @@ struct TranslationResultView: View {
                     viewModel.refresh()
                 }
             }
-            if isPinned {
-                HeaderIconButton(icon: "pin.fill", title: L.pick("Unpin and close", "取消固定并关闭"), isOn: true, action: onPin)
+            if let window {
+                PinToggle(state: window, action: onPin)
             } else if viewModel.state.canPin {
                 HeaderIconButton(icon: "pin", title: L.pick("Keep on screen", "固定在屏幕上"), action: onPin)
             }
@@ -647,6 +660,77 @@ struct AISegmentBlock: View {
                       ? L.pick("Collapse explanation", "收起注释")
                       : L.pick("Expand explanation", "展开注释"))
             }
+        }
+    }
+}
+
+/// What a pinned window shows about itself: whether it stays on screen, and
+/// whether the pointer is over it, which reveals its close button.
+@MainActor
+final class PinnedWindowState: ObservableObject {
+    @Published var isPinned = true
+    @Published var isPointerInside = false
+}
+
+private struct PinToggle: View {
+    @ObservedObject var state: PinnedWindowState
+    let action: () -> Void
+
+    var body: some View {
+        HeaderIconButton(
+            icon: state.isPinned ? "pin.fill" : "pin",
+            title: state.isPinned
+                ? L.pick("Unpin. Clicking elsewhere then closes it", "取消固定，之后点别处就关闭")
+                : L.pick("Keep on screen", "固定在屏幕上"),
+            isOn: state.isPinned,
+            action: action
+        )
+    }
+}
+
+/// In the corner, where a result has the least to cover, and on its own disc
+/// so it reads over whatever is under it.
+private struct WindowCloseButton: View {
+    @ObservedObject var state: PinnedWindowState
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 7, weight: .bold))
+                .frame(width: 16, height: 16)
+                .contentShape(Circle())
+        }
+        .buttonStyle(DiscStyle())
+        .accessibilityLabel(L.pick("Close", "关闭"))
+        .panelHelp(L.pick("Close", "关闭"))
+        .padding(5)
+        .opacity(state.isPointerInside ? 1 : 0)
+        .allowsHitTesting(state.isPointerInside)
+        .animation(.easeOut(duration: 0.12), value: state.isPointerInside)
+    }
+}
+
+private struct DiscStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Disc(configuration: configuration)
+    }
+
+    private struct Disc: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .background {
+                    ZStack {
+                        Circle().fill(.regularMaterial)
+                        Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.14 : 0))
+                    }
+                }
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+                .onPointerHover { isHovered = $0 }
         }
     }
 }
