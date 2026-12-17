@@ -280,6 +280,28 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertEqual(test.vm.state.currentOutput.result, "第二条")
     }
 
+    func testPinnedWindowKeepsWorkingOnItsOwnResult() async throws {
+        let test = TranslationFixture()
+        defer { test.close() }
+        test.query("First")
+        test.send("第一")
+        try await test.settle()
+        let pinned = try XCTUnwrap(test.vm.makePinned())
+        XCTAssertNotNil(test.vm.takePinnedRun())
+        defer { pinned.cancelTranslation() }
+
+        test.query("Second")
+        test.send("第二")
+        try await test.settle()
+        XCTAssertEqual(pinned.state.currentOutput.result, "第一")
+
+        pinned.editSource("First")
+        XCTAssertEqual(pinned.backDestination, .result)
+        pinned.goBack()
+        XCTAssertEqual(pinned.state.sourceText, "First")
+        XCTAssertEqual(test.vm.state.currentOutput.result, "第二")
+    }
+
     func testEmptyAndInterruptedStreamsAreRetriableAndNeverCached() async throws {
         let test = TranslationFixture()
         defer { test.close() }

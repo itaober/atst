@@ -4,9 +4,8 @@ import SwiftUI
 
 // MARK: - Visual effect background
 
-/// Shared NSVisualEffectView backdrop used by both the live tooltip and
-/// pinned notes. Corner radius is applied at the layer level so AppKit
-/// owns the rounded clip — this avoids the visible lag you get when SwiftUI
+/// NSVisualEffectView backdrop. Corner radius is applied at the layer level
+/// so AppKit owns the rounded clip — this avoids the visible lag you get when SwiftUI
 /// tries to clip a hosted NSVisualEffectView during a frame-by-frame resize.
 struct VisualEffectBackground: NSViewRepresentable {
     let material: NSVisualEffectView.Material
@@ -33,26 +32,13 @@ struct VisualEffectBackground: NSViewRepresentable {
 
 // MARK: - Adaptive glass surface
 
-/// Shared surface modifier for translation popovers.
-///
 /// On macOS 26+ with a Swift 6.2+ toolchain this uses native Liquid Glass.
 /// Older compilers or runtime OS versions keep the established AppKit
 /// `NSVisualEffectView` material, so the package still builds and runs on
 /// macOS 14+.
 struct AdaptiveGlassSurface: ViewModifier {
-    enum Border {
-        case none
-        /// Native Liquid Glass already carries its own edge treatment, so
-        /// this only draws in fallback mode.
-        case subtle
-        /// Used by pinned notes so they remain visually distinct from the
-        /// live tooltip in both native and fallback modes.
-        case accent
-    }
-
     let cornerRadius: CGFloat
-    var fallbackMaterial: NSVisualEffectView.Material = .toolTip
-    var border: Border = .subtle
+    let fallbackMaterial: NSVisualEffectView.Material
 
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
@@ -66,38 +52,84 @@ struct AdaptiveGlassSurface: ViewModifier {
         #endif
     }
 
-    @ViewBuilder
     private func fallbackSurface(_ content: Content) -> some View {
         content
             .background(VisualEffectBackground(material: fallbackMaterial, cornerRadius: cornerRadius))
-            .overlay(borderOverlay(nativeGlass: false))
     }
 
     #if compiler(>=6.2)
     @available(macOS 26.0, *)
-    @ViewBuilder
     private func liquidGlassSurface(_ content: Content) -> some View {
         content
             .glassEffect(
                 .regular,
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
-            .overlay(borderOverlay(nativeGlass: true))
     }
     #endif
+}
 
-    @ViewBuilder
-    private func borderOverlay(nativeGlass: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        switch border {
-        case .none:
-            EmptyView()
-        case .subtle:
-            if !nativeGlass {
-                shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+/// A pinned window keeps the popover's material and edge, so pinning only
+/// takes the arrow away. Empty space drags the window.
+struct PinnedSurface: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        ZStack {
+            VisualEffectBackground(material: .popover, cornerRadius: cornerRadius)
+            WindowDragHandle()
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+        )
+    }
+}
+
+/// Scrolls without a scroll bar, which takes a wide strip out of a small
+/// floating window once a mouse is attached. An edge with more content
+/// beyond it fades out instead.
+struct FadingScrollView<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    @State private var contentFrame: CGRect = .zero
+    @State private var viewport: CGRect = .zero
+    private let fade: CGFloat = 20
+
+    var body: some View {
+        // Both frames are read in window coordinates: the scroll view hosts
+        // its content separately, so preferences don't reach out of it.
+        ScrollView {
+            content()
+                .background(FrameReader(frame: $contentFrame))
+        }
+        .scrollIndicators(.never)
+        .background(FrameReader(frame: $viewport))
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(moreAbove ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
+                Rectangle()
+                LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
             }
-        case .accent:
-            shape.strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1)
+            .animation(.easeOut(duration: 0.15), value: moreAbove)
+            .animation(.easeOut(duration: 0.15), value: moreBelow)
+        }
+    }
+
+    private var moreAbove: Bool { contentFrame.minY < viewport.minY - 1 }
+    private var moreBelow: Bool { contentFrame.maxY > viewport.maxY + 1 }
+}
+
+private struct FrameReader: View {
+    @Binding var frame: CGRect
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { frame = proxy.frame(in: .global) }
+                .onChange(of: proxy.frame(in: .global)) { _, new in frame = new }
         }
     }
 }
@@ -182,17 +214,20 @@ struct PageSlide: Transition {
 /// Quiet until hovered, so the header stays calm while every clickable part
 /// still answers the pointer.
 struct HeaderControlStyle: ButtonStyle {
+    var isOn = false
+
     func makeBody(configuration: Configuration) -> some View {
-        Control(configuration: configuration)
+        Control(configuration: configuration, isOn: isOn)
     }
 
     private struct Control: View {
         let configuration: Configuration
+        let isOn: Bool
         @State private var isHovered = false
 
         var body: some View {
             configuration.label
-                .foregroundStyle(isHovered ? .primary : .secondary)
+                .foregroundStyle(isOn ? AnyShapeStyle(Color.accentColor) : isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 .background(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : isHovered ? 0.08 : 0))
@@ -220,6 +255,12 @@ private struct PanelHelp: NSViewRepresentable {
 
     final class PassthroughView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+extension View {
+    func onPointerHover(_ action: @escaping (Bool) -> Void) -> some View {
+        background(PointerTracker(onChange: action))
     }
 }
 
@@ -285,16 +326,17 @@ private struct PointerTracker: NSViewRepresentable {
 struct HeaderIconButton: View {
     let icon: String
     let title: String
+    var isOn = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 20, height: 20)
+                .font(.system(size: 12))
+                .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(HeaderControlStyle())
+        .buttonStyle(HeaderControlStyle(isOn: isOn))
         .fixedSize()
         .accessibilityLabel(title)
         .panelHelp(title)
@@ -424,21 +466,8 @@ enum TooltipSizing {
 
 // MARK: - Live tooltip layout state
 
-/// Carries the maximum height the tooltip's scrollable content can occupy.
-///
-/// `FloatingPanelController` updates this whenever the panel's position
-/// changes (on initial `show`, on `setContentSize`, and on every drag
-/// completion). The SwiftUI view applies it as `frame(maxHeight: ...)`
-/// on its inner `ScrollView`, so:
-///
-///   - When natural content height ≤ `maxContentHeight`, the ScrollView
-///     reports the content's natural height and shows no scroll bar.
-///   - When natural content height > `maxContentHeight`, the ScrollView
-///     caps at that height and a scroll bar appears.
-///
-/// Drag the panel to a screen position with more room above the bottom
-/// edge, and the limit grows; if the content now fits, the scroll bar
-/// disappears automatically.
+/// The room the result has on screen: the popover's side of the selection,
+/// or below a pinned window's top edge. Content taller than this scrolls.
 @MainActor
 final class TooltipLayout: ObservableObject {
     /// `.infinity` means "no cap" — used during the very first layout pass
@@ -450,15 +479,8 @@ final class TooltipLayout: ObservableObject {
 
 // MARK: - Window drag handle
 
-/// A transparent AppKit shim used as the `.background` of a SwiftUI view
-/// to make that region drag the enclosing `NSWindow` when the user
-/// presses-and-drags. Layered behind the tooltip's header HStack so the
-/// model-name strip + spacer area initiate window drag, while the inline
-/// buttons (refresh / pin / close) continue to capture their own clicks
-/// because they sit *on top* of the background.
-///
-/// Pairs with `panel.isMovable = true`. Cursor switches to `openHand`
-/// when hovering over the drag area so the affordance is discoverable.
+/// Drags the window from empty space when used as a background. Moving by
+/// the whole window background would take drags meant to select text.
 struct WindowDragHandle: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         DragInitiatorView()

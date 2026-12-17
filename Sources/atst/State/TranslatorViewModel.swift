@@ -14,6 +14,9 @@ final class TranslatorViewModel: ObservableObject {
     @Published private(set) var state: TranslationState = .idle
     @Published private(set) var configuration: AppConfiguration
     @Published var inputText = ""
+    /// What the result page has opened, carried into a pinned window so it
+    /// shows the same page.
+    @Published var expansion = ResultExpansion()
 
     private let settingsStore: SettingsStore
     private let selectedTextProvider = SelectedTextProvider()
@@ -71,6 +74,24 @@ final class TranslatorViewModel: ObservableObject {
     private func track(_ run: TranslationRun) {
         activeRun = run
         observation = run.$state.sink { [weak self] in self?.state = $0 }
+    }
+
+    var pinnableRun: TranslationRun? { state.canPin ? activeRun : nil }
+
+    /// A pinned window works on the run by itself: editing, the glossary,
+    /// other languages and retries go through its own view model. The run
+    /// stays here too until `takePinnedRun()`, so a drag that is called off
+    /// leaves this result untouched.
+    func makePinned() -> TranslatorViewModel? {
+        guard let run = pinnableRun else { return nil }
+        let pinned = TranslatorViewModel(
+            settingsStore: settingsStore, cache: cache, stats: stats,
+            makeProvider: makeProvider, translateImage: translateImage
+        )
+        pinned.failures = failures
+        pinned.expansion = expansion
+        pinned.track(run)
+        return pinned
     }
 
     func takePinnedRun() -> TranslationRun? {

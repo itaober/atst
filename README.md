@@ -60,7 +60,7 @@ Shortcuts need **Accessibility**. Screenshots also need **Screen Recording**. Cl
 <details>
 <summary>Result controls and screenshots</summary>
 
-Edit the source with the pencil, and use the arrow at the top left to go back. Click either language to change it for this translation only. Pin the result to keep it on screen, or click the book to add a term to the glossary. Hover over any icon to see what it does.
+The result opens in a popover that points at the selected text. Edit the source with the pencil. Click either language to change it for this translation only. Pin the result to keep it on screen, or click the book to add a term to the glossary. Hover over any icon to see what it does.
 
 The glossary fixes how a term is translated. Matching is case-sensitive. Translating the term on its own returns your version from your Mac. In a sentence, AI translation follows it, but online services don’t.
 

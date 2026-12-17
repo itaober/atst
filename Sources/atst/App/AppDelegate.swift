@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     break
                 default:
                     self.viewModel.showError(error)
-                    self.panelController.show(anchor: .mouse, activate: false)
+                    self.panelController.show(anchor: .mouse)
                 }
             }
         }
@@ -199,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let selection = try await self.viewModel.readCurrentSelection()
             try Task.checkCancellation()
             self.viewModel.translateSelection(selection)
-            self.panelController.show(anchor: selection.anchorRect.map { .rect($0) } ?? .mouse, activate: false)
+            self.panelController.show(anchor: selection.anchorRect.map { .rect($0) } ?? .mouse)
         }
     }
 
@@ -217,12 +217,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let config = self.settingsStore.configuration
             guard config.screenshotUseVisionOCR else {
                 self.viewModel.requestImageTranslation(capture)
-                self.panelController.show(anchor: anchor, activate: false)
+                self.panelController.show(anchor: anchor)
                 return
             }
 
             self.viewModel.beginScreenshotOCR()
-            self.panelController.show(anchor: anchor, activate: false)
+            self.panelController.show(anchor: anchor)
             let recognition = try? await VisionOCRService.recognize(
                 imageData: capture.imageData,
                 languages: config.ocrLanguages

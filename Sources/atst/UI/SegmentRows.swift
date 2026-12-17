@@ -21,12 +21,12 @@ struct CopyButton: View {
             }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 10, weight: .semibold))
-                .frame(width: 20, height: 20)
+                .font(.system(size: 11))
+                .frame(width: 20, height: 18)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .foregroundStyle(copied ? Color.green : .secondary)
+        .foregroundStyle(copied ? AnyShapeStyle(Color.green) : AnyShapeStyle(.tertiary))
         .accessibilityLabel(tooltip)
         .panelHelp(copied ? L.pick("Copied", "已复制") : tooltip)
         .onChange(of: text) { _, _ in
@@ -42,22 +42,26 @@ struct SegmentFailureRow: View {
     var onSettings: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
             Text(error.title)
-                .font(.system(size: 12))
-                .foregroundStyle(.red.opacity(0.85))
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .panelHelp(error.message ?? error.title)
             if error.isFixedInSettings, let onSettings {
                 Button(L.pick("Open settings", "去设置"), action: onSettings)
+                    .buttonStyle(.link)
             } else if let onRetry {
                 Button(L.pick("Retry", "重试"), action: onRetry)
+                    .buttonStyle(.link)
                     .panelHelp(L.pick("Retry only this service", "仅重试这一项"))
             }
         }
-        .controlSize(.small)
-        .frame(minHeight: 20)
+        .font(.system(size: 13))
     }
 }
 
@@ -69,7 +73,7 @@ struct APISegmentsBlock: View {
 
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(mergedRows, id: \.id) { row in
                 APISegmentRow(
                     title: row.title,
@@ -115,13 +119,20 @@ private struct APISegmentRow: View {
     let onSettings: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 3) {
+            if !failureNamesService {
+                Text(title)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
             content
         }
-        .padding(.vertical, 2)
+    }
+
+    /// Most service errors already start with the service's name.
+    private var failureNamesService: Bool {
+        guard case .failure(let error) = segment.state, segment.consecutiveFailures < ProviderFailures.limit else { return false }
+        return error.title.contains(segment.displayName)
     }
 
     @ViewBuilder
@@ -147,31 +158,25 @@ private struct APISegmentRow: View {
     }
 
     private func collapsedFailureRow(_ error: DisplayError) -> some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(L.pick(
                 "Paused after \(segment.consecutiveFailures) failures",
                 "连续失败 \(segment.consecutiveFailures) 次，已暂停"
             ))
-            .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .panelHelp(error.message ?? error.title)
             Spacer(minLength: 4)
-            retry
+            if let onRetry {
+                Button(L.pick("Retry", "重试")) { onRetry(segment.id) }
+                    .panelHelp(L.pick("Retry only this service", "仅重试这一项"))
+            }
             if let onDisable {
                 Button(L.pick("Disable", "停用")) { onDisable(segment.id) }
-                    .controlSize(.mini)
                     .panelHelp(L.pick("Stop using this service. Turn it back on in settings", "不再使用这个翻译服务，可在设置里重新开启"))
             }
         }
-    }
-
-    @ViewBuilder
-    private var retry: some View {
-        if let onRetry {
-            Button(L.pick("Retry", "重试")) { onRetry(segment.id) }
-                .controlSize(.small)
-                .panelHelp(L.pick("Retry only this service", "仅重试这一项"))
-        }
+        .buttonStyle(.link)
+        .font(.system(size: 13))
     }
 
     private var pendingRow: some View {
@@ -182,20 +187,20 @@ private struct APISegmentRow: View {
     }
 
     private func successRows(_ output: TranslationOutput) -> some View {
-        TranslationItems(output: output, fontSize: 13)
+        TranslationItems(output: output)
     }
 }
 
 struct TranslationItems: View {
     let output: TranslationOutput
-    var fontSize: CGFloat = 14
+    private let fontSize: CGFloat = 14
 
     @ViewBuilder
     var body: some View {
         if output.items.isEmpty {
             ProgressView().controlSize(.small)
         } else {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(output.items.enumerated()), id: \.offset) { _, item in
                     translationRow(text: item, showBullet: output.items.count > 1)
                 }
@@ -204,7 +209,7 @@ struct TranslationItems: View {
     }
 
     private func translationRow(text: String, showBullet: Bool) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+        HStack(alignment: .top, spacing: 6) {
             if showBullet {
                 Text("•")
                     .font(.system(size: fontSize, weight: .regular))

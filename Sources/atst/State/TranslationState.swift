@@ -100,6 +100,19 @@ extension TranslationState {
         }
     }
 
+    var canPin: Bool {
+        switch self {
+        case .text(let segments):
+            return segments.hasAnyContent
+        case .screenshotStreaming(_, let output, _, _):
+            return !output.result.isEmpty
+        case .screenshotSuccess:
+            return true
+        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure:
+            return false
+        }
+    }
+
     var takesTyping: Bool {
         switch self {
         case .input, .glossary: return true
@@ -161,4 +174,10 @@ struct DisplayError: Equatable {
             message = L.pick("Try again.", "请重试。")
         }
     }
+}
+
+struct ResultExpansion: Equatable {
+    var source = ""
+    var showsDescription = false
+    var showsRecognisedLines = false
 }

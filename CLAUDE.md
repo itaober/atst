@@ -38,7 +38,7 @@ Run swift test, then bash Scripts/build-dmg.sh. The macOS workflow exercises the
 
 Selection, menu-bar input and screenshot text all use TranslatorViewModel.translateSelection. SelectedTextProvider prefers Accessibility and snapshots supported clipboard items before simulating Copy. ScreenshotProvider removes each private temporary capture after reading. VisionOCRService retains the original lines as well as merged paragraphs. Image requests require a fresh confirmation for the selected image, model and service.
 
-TranslatorViewModel owns the active TranslationRun. Each provider streams into its own row. Replacing a query cancels its tasks. Pinning transfers the run to a separate window until the remaining rows finish. Pinned notes and live results share SegmentRows and AISegmentBlock.
+TranslatorViewModel owns the active TranslationRun. Each provider streams into its own row. Replacing a query cancels its tasks. Pinning hands the run to a pinned window with its own view model (`makePinned`), so editing, the glossary, other languages and retries keep working there while the next query uses the popover.
 
 ### Providers
 
@@ -54,17 +54,16 @@ Every user-facing string uses `L.pick("English", "中文")` (in `Sources/atst/Su
 
 ### Tooltip mechanics
 
-`FloatingPanelController` owns a single live `NSPanel` reused across translations. Sizing is driven from SwiftUI (`readSize` in `TranslationResultView`) into `setContentSize` with top-left anchoring (see the `TooltipPanel` subclass) so animations don't fight a moving y-origin.
+`FloatingPanelController` shows the live tooltip as an `NSPopover` hung off an invisible `AnchorWindow` placed over the selection, so the arrow points at the text and AppKit picks the side and keeps it on screen. `SelectedTextProvider` reads the selection's on-screen bounds through Accessibility (`SelectionAnchor` flips them into AppKit coordinates and points at the end of a multi-line selection); apps that don't report bounds, and screenshot regions too large to sit beside, fall back to the pointer. Screenshots feed in via a `recognisedRect` reverse-engineered from PNG dimensions + mouse-release position in `ScreenshotProvider`.
 
-Placement uses a Web-style flip algorithm: convert any anchor (mouse / point / rect) to a rect, then try right → below → above → left and pick the first that fully fits the screen's `visibleFrame`. Screenshots feed in via a `recognisedRect` reverse-engineered from PNG dimensions + mouse-release position in `ScreenshotProvider`.
+AppKit resizes a popover in one jump, so the popover's `animates` is off once it is shown and SwiftUI drives every frame of a size change (`readSize` in `TranslationResultView` → `popover.contentSize`). The pin button, or dragging the popover out (`popoverShouldDetach` → `detachableWindow(for:)`), moves the page into a `PinnedPanel`: the same `TranslationResultView` with a `PinnedWindowState`, on the popover material without the arrow, so only the arrow goes away. The pin button opens it pinned and a drag opens it unpinned; its pin toggles between the two. Unpinned, the window closes on an outside click, Esc or the next popover, like a popover. A close button shows in its top-right corner while the pointer is over it.
 
-The header strip is draggable — `WindowDragHandle` (in `TooltipShared.swift`) is an `NSViewRepresentable` layered as the header's `.background`; buttons sit on top and capture their own clicks. `panel.isMovable = true` but `isMovableByWindowBackground = false` so the translation body keeps `.textSelection(.enabled)` working.
+The popover window is a nonactivating panel created by AppKit; `configurePopoverWindow` sets `becomesKeyOnlyIfNeeded`, `.fullScreenAuxiliary` and `allowsToolTipsWhenApplicationIsInactive` on it after each show. It takes key status only while the manual-input editor or the glossary form is showing (`makeKey`), and `NSApp.deactivate()` hands the keyboard back as soon as the state moves on, so the user's app stays frontmost. `behavior` is `.applicationDefined` because `.transient` doesn't close reliably while atst is in the background: outside clicks are caught by atst's own monitors, and any close AppKit starts is routed through `close()` via `popoverShouldClose`. Because the popover is not key after `⌥D`, **Esc is handled in the global CGEventTap** (`GlobalHotKeyMonitor.onEscape` → `FloatingPanelController.closeIfVisible`), not by a local key monitor.
 
-`TooltipPanel.canBecomeKey` returns `allowsKeyStatus`, which `FloatingPanelController` sets only while the manual-input editor or the glossary form is showing and clears as soon as the state moves on (re-ordering the panel to hand key status back). Keep it that way: a key window renders Liquid Glass in its clear "active" form, so a key tooltip looks see-through — the first trial round reported exactly that after a header drag. It's a `.nonactivatingPanel`, and the `⌥D` path shows it with `orderFrontRegardless` so the user's app keeps focus. Because the panel is not key after `⌥D`, **Esc is handled in the global CGEventTap** (`GlobalHotKeyMonitor.onEscape` → `FloatingPanelController.closeIfVisible`), not by a local key monitor.
+A pinned window takes key status only while its editor or glossary form is showing. Empty space drags it through `WindowDragHandle` (in `TooltipShared.swift`). Its content height is capped to the room below its top edge, and closing it cancels its run.
 
-atst stays in the background while a tooltip or pinned note is up, and SwiftUI's `onHover` and `.help` stay silent then. Floating panels use `HeaderControlStyle` (AppKit pointer tracking) for hover states and `.panelHelp` (AppKit tooltips) for hover text.
+atst stays in the background while a popover or pinned window is up, and SwiftUI's `onHover` and `.help` stay silent then. Floating panels use `HeaderControlStyle` (AppKit pointer tracking) for hover states and `.panelHelp` (AppKit tooltips) for hover text.
 
-Pinned notes observe their own TranslationRun and cap content height to the available screen space. The close action cancels that run.
 
 ### Settings shell
 
