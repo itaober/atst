@@ -6,6 +6,16 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
+## v0.8.0
+
+- Header buttons in the tooltip now highlight on hover and show their names after half a second, even while atst stays in the background.
+- Click the source or target language in the tooltip to change it for this translation only.
+- Edit the source or add a term to the glossary right in the tooltip. The back arrow returns to your translations without new requests.
+- Pages slide between each other and the tooltip resizes smoothly. Reduce Motion turns the animation off.
+- AI errors now tell a malformed, interrupted, truncated or refused reply apart, and the order of optional tags no longer fails a complete reply.
+- A failed service shows one line with the reason and a single **Retry** or **Open settings** button.
+- Settings controls line up, and the descriptions now explain each option.
+
 ## v0.7.0
 
 - atst checks for updates on launch and every hour while it’s running. Click **Update** when you’re ready to download, install, and restart.

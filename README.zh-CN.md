@@ -7,7 +7,7 @@
 macOS 菜单栏翻译工具。划词、截图、手动输入，装好就能用，无需注册。
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#安装)
-[![Version](https://img.shields.io/badge/version-v0.7.0-blue)](https://github.com/itaober/atst/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.8.0-blue)](https://github.com/itaober/atst/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-orange)](./LICENSE)
 
 **[下载 atst.dmg](https://github.com/itaober/atst/releases/latest/download/atst.dmg)** · [English](./README.md) · [更新](#更新) · [使用](#使用) · [隐私](#隐私)
