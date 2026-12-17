@@ -87,44 +87,50 @@ struct PinnedSurface: View {
     }
 }
 
-extension View {
-    /// A mouse, or the system setting, turns scroll bars into a wide gray
-    /// strip that a small floating window can't spare. These scroll views keep
-    /// the thin bars that show only while scrolling.
-    func overlayScrollers() -> some View {
-        background(OverlayScrollers())
+/// Scrolls without a scroll bar, which takes a wide strip out of a small
+/// floating window once a mouse is attached. An edge with more content
+/// beyond it fades out instead.
+struct FadingScrollView<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    @State private var contentFrame: CGRect = .zero
+    @State private var viewport: CGRect = .zero
+    private let fade: CGFloat = 20
+
+    var body: some View {
+        // Both frames are read in window coordinates: the scroll view hosts
+        // its content separately, so preferences don't reach out of it.
+        ScrollView {
+            content()
+                .background(FrameReader(frame: $contentFrame))
+        }
+        .scrollIndicators(.never)
+        .background(FrameReader(frame: $viewport))
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(moreAbove ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
+                Rectangle()
+                LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
+            }
+            .animation(.easeOut(duration: 0.15), value: moreAbove)
+            .animation(.easeOut(duration: 0.15), value: moreBelow)
+        }
     }
+
+    private var moreAbove: Bool { contentFrame.minY < viewport.minY - 1 }
+    private var moreBelow: Bool { contentFrame.maxY > viewport.maxY + 1 }
 }
 
-private struct OverlayScrollers: NSViewRepresentable {
-    func makeNSView(context: Context) -> Probe { Probe() }
+private struct FrameReader: View {
+    @Binding var frame: CGRect
 
-    func updateNSView(_ view: Probe, context: Context) {}
-
-    final class Probe: NSView {
-        private var styleObserver: NSObjectProtocol?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else {
-                if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) }
-                styleObserver = nil
-                return
-            }
-            apply()
-            guard styleObserver == nil else { return }
-            // The scroll view resets its style when the preference changes.
-            styleObserver = NotificationCenter.default.addObserver(
-                forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                DispatchQueue.main.async { self?.apply() }
-            }
-        }
-
-        private func apply() {
-            enclosingScrollView?.scrollerStyle = .overlay
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { frame = proxy.frame(in: .global) }
+                .onChange(of: proxy.frame(in: .global)) { _, new in frame = new }
         }
     }
 }

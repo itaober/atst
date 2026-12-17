@@ -38,12 +38,11 @@ struct TranslationResultView: View {
     var body: some View {
         SmoothHeight(isAnimated: layout.isAnimated, page: page, transition: pageTransition) {
             VStack(alignment: .leading, spacing: 0) {
-                ScrollView {
+                FadingScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         content(descriptionExpanded: descriptionExpanded)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlayScrollers()
                 }
                 .frame(maxHeight: max(75, layout.maxContentHeight - Metric.chrome(withBar: showsActionBar)))
                 .fixedSize(horizontal: false, vertical: true)
