@@ -7,7 +7,7 @@
 Translate selections, screenshots, or text you type in the macOS menu bar. No account needed.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
-[![Version](https://img.shields.io/badge/version-v0.9.1-blue)](https://github.com/itaober/atst/releases/latest)
+[![Version](https://img.shields.io/badge/version-v0.10.0-blue)](https://github.com/itaober/atst/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-orange)](./LICENSE)
 
 **[Download atst.dmg](https://github.com/itaober/atst/releases/latest/download/atst.dmg)** · [简体中文](./README.zh-CN.md) · [Updates](#updates) · [Usage](#usage) · [Privacy](#privacy)

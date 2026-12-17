@@ -6,8 +6,11 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
+## v0.10.0
+
 - atst no longer asks for permissions at launch. When a shortcut first needs one, the popover says what to allow and opens System Settings with a panel to drag atst into the list. Once Accessibility is on, the selection is translated right away.
 - Shortcuts use the system hot key service, so they respond before any permission is granted.
+- In Settings, click a shortcut to record a new one.
 - New installs open at login by default. The setting follows Login Items in System Settings, so turning it off there sticks.
 - On macOS 27.3, which no longer takes an app dragged into the list, a panel beside System Settings lists the steps instead, and atst restarts itself once the permission is on.
 
