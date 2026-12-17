@@ -83,7 +83,7 @@ struct TranslationResultView: View {
     private var showsActionBar: Bool {
         switch viewModel.state {
         case .text: return true
-        case .screenshotStreaming, .screenshotSuccess: return canPin
+        case .screenshotStreaming, .screenshotSuccess: return viewModel.state.canPin
         case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure: return false
         }
     }
@@ -114,7 +114,7 @@ struct TranslationResultView: View {
                     viewModel.refresh()
                 }
             }
-            if canPin {
+            if viewModel.state.canPin {
                 HeaderIconButton(icon: "pin", title: L.pick("Keep on screen", "固定在屏幕上"), action: onPin)
             }
         }
@@ -188,19 +188,6 @@ struct TranslationResultView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .panelHelp(help)
-    }
-
-    private var canPin: Bool {
-        switch viewModel.state {
-        case .text(let segments):
-            return segments.hasAnyContent
-        case .screenshotStreaming(_, let output, _, _):
-            return !output.result.isEmpty
-        case .screenshotSuccess:
-            return true
-        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure:
-            return false
-        }
     }
 
     private var anyFromCache: Bool {

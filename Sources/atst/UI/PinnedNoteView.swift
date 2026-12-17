@@ -3,6 +3,7 @@ import SwiftUI
 struct PinnedNoteView: View {
     @ObservedObject var run: TranslationRun
     @ObservedObject var layout: TooltipLayout
+    let framed: Bool
     let phoneticEnabled: Bool
     let explanationEnabled: Bool
     var onClose: () -> Void
@@ -10,11 +11,12 @@ struct PinnedNoteView: View {
     @State private var expanded: Bool
 
     init(
-        run: TranslationRun, layout: TooltipLayout, configuration: AppConfiguration,
+        run: TranslationRun, layout: TooltipLayout, configuration: AppConfiguration, framed: Bool = true,
         onClose: @escaping () -> Void, onSize: @escaping (CGSize) -> Void
     ) {
         self.run = run
         self.layout = layout
+        self.framed = framed
         phoneticEnabled = configuration.phoneticEnabled
         explanationEnabled = configuration.smartExplanationEnabled
         _expanded = State(initialValue: configuration.smartExplanationExpandedByDefault)
@@ -37,27 +39,37 @@ struct PinnedNoteView: View {
     )
 
     var body: some View {
+        Group {
+            if framed {
+                stack(horizontal: Metric.horizontalPadding, vertical: Metric.verticalPadding)
+                    .modifier(AdaptiveGlassSurface(cornerRadius: 10, border: .accent))
+                    .padding(Metric.glassInset)
+            } else {
+                stack(horizontal: 16, vertical: 16)
+            }
+        }
+        .readSize(onSize)
+        .onChange(of: run.state.currentOutput.untranslatable, initial: true) { _, keepSource in
+            if keepSource { expanded = true }
+        }
+    }
+
+    private func stack(horizontal: CGFloat, vertical: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: Metric.spacing) {
-            header
+            if framed { header }
             SmoothHeight {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) { content }
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: max(75, layout.maxContentHeight - 48))
+                .frame(maxHeight: max(75, layout.maxContentHeight - (framed ? 48 : vertical * 2)))
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, Metric.horizontalPadding)
-        .padding(.vertical, Metric.verticalPadding)
+        .padding(.horizontal, horizontal)
+        .padding(.vertical, vertical)
         .frame(width: TooltipSizing.preferredWidth(forSource: run.state.sourceText), alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(AdaptiveGlassSurface(cornerRadius: 10, border: .accent))
-        .padding(Metric.glassInset)
-        .readSize(onSize)
-        .onChange(of: run.state.currentOutput.untranslatable, initial: true) { _, keepSource in
-            if keepSource { expanded = true }
-        }
     }
 
     private var header: some View {
