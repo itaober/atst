@@ -6,6 +6,15 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
+## v0.9.0
+
+- Translations open in a system popover whose arrow points at the selected text. Apps that don't report where the text is, and large screenshot regions, point at the pointer instead.
+- The popover stays on one side of the text while it loads, shows the result and switches to editing, and scrolls when the result is long.
+- Languages and actions moved to a bar under the result. Long results fade at the edges instead of showing a scroll bar.
+- Drag the popover out to keep it next to your text. Until you click its pin, it closes on a click elsewhere, Esc or the next translation.
+- The pin turns the popover into a window that looks the same and keeps editing, the glossary, languages and retries. Click the pin again to unpin, or the close button that appears in its top-right corner when you point at it.
+- Adding a term to the glossary from the popover puts Cancel and Add at the bottom.
+
 ## v0.8.0
 
 - Header buttons in the tooltip now highlight on hover and show their names after half a second, even while atst stays in the background.
