@@ -73,6 +73,9 @@ struct AppConfiguration: Codable, Equatable {
     var glossary: [GlossaryEntry] = []
     var textModel: String
     var screenshotModel: String
+    /// Source language chosen for a single translation, as a primary code
+    /// ("fr"). nil detects it. Never saved.
+    var sourceLanguage: String? = nil
     var targetLanguage: String
     /// Used instead of `targetLanguage` when the source is already in the
     /// target language (Chinese ⇄ English for most users). Empty disables

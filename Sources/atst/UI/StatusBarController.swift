@@ -139,6 +139,7 @@ final class StatusBarController: NSObject {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isFloatingPanel = true
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.level = .floating
         panel.collectionBehavior = [.fullScreenAuxiliary]

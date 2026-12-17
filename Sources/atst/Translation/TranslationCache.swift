@@ -77,8 +77,11 @@ final class TranslationCache: ObservableObject {
         ])
     }
 
-    static func makeProviderKey(providerID: TranslationProviderID, text: String, targetLanguage: String) -> String {
-        makeKey([providerID.rawValue, targetLanguage, text.trimmingCharacters(in: .whitespacesAndNewlines)])
+    static func makeProviderKey(
+        providerID: TranslationProviderID, text: String, sourceLanguage: String? = nil, targetLanguage: String
+    ) -> String {
+        let fields = [providerID.rawValue, targetLanguage, text.trimmingCharacters(in: .whitespacesAndNewlines)]
+        return makeKey(fields + (sourceLanguage.map { [$0] } ?? []))
     }
 
     private static func makeKey(_ fields: [String]) -> String {

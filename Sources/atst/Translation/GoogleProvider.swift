@@ -3,6 +3,7 @@ import Foundation
 struct GoogleProvider: OnlineTranslation {
     let id = TranslationProviderID.google
     let displayName = "Google"
+    var sourceLanguage: String? = nil
     let targetLanguage: String
     let maxBytes = 4_000
     let maxLines = 100
@@ -19,7 +20,8 @@ struct GoogleProvider: OnlineTranslation {
         endpoint.host = "translate.googleapis.com"
         endpoint.path = "/translate_a/t"
         endpoint.queryItems = [
-            .init(name: "client", value: "gtx"), .init(name: "sl", value: "auto"),
+            .init(name: "client", value: "gtx"),
+            .init(name: "sl", value: sourceLanguage.flatMap(LanguageCode.bcp47) ?? "auto"),
             .init(name: "tl", value: code)
         ]
         guard let url = endpoint.url else { throw invalidResponse }
@@ -34,9 +36,22 @@ struct GoogleProvider: OnlineTranslation {
     }
 
     static func decode(_ data: Data) throws -> [String] {
-        try JSONDecoder().decode([[String]].self, from: data).map { row in
-            guard let translation = row.first else { throw AppError.emptyTranslation }
-            return translation
+        try JSONDecoder().decode([Row].self, from: data).map(\.translation)
+    }
+
+    /// `["译文", "en"]` when the source is detected, plain `"译文"` when it is given.
+    private struct Row: Decodable {
+        let translation: String
+
+        init(from decoder: Decoder) throws {
+            if let text = try? decoder.singleValueContainer().decode(String.self) {
+                translation = text
+                return
+            }
+            guard let text = try decoder.singleValueContainer().decode([String].self).first else {
+                throw AppError.emptyTranslation
+            }
+            translation = text
         }
     }
 }

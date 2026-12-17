@@ -122,6 +122,26 @@ final class ProviderTests: XCTestCase {
         }
     }
 
+    func testChosenSourceLanguageReachesEveryService() throws {
+        func query(_ request: URLRequest, _ name: String) -> String? {
+            request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+                .queryItems?.first { $0.name == name }?.value
+        }
+        func body(_ request: URLRequest) throws -> [String: Any]? {
+            try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any]
+        }
+        func cloud(_ service: CloudProvider.Service) throws -> URLRequest {
+            try CloudProvider(service: service, sourceLanguage: "zh", targetLanguage: "English", access: "").payload(lines: ["行"])
+        }
+        XCTAssertEqual(query(try GoogleProvider(sourceLanguage: "fr", targetLanguage: "English").request(lines: ["chat"]), "sl"), "fr")
+        XCTAssertEqual(try GoogleProvider.decode(Data(#"["cat"]"#.utf8)), ["cat"])
+        XCTAssertEqual(query(try MicrosoftProvider(sourceLanguage: "zh", targetLanguage: "English").request(lines: ["行"]), "from"), "zh-Hans")
+        XCTAssertNil(query(try MicrosoftProvider(targetLanguage: "English").request(lines: ["行"]), "from"))
+        XCTAssertEqual(query(try cloud(.azure(region: "")), "from"), "zh-Hans")
+        XCTAssertEqual(try body(cloud(.googleCloud))?["source"] as? String, "zh-CN")
+        XCTAssertEqual(try body(cloud(.deepL(pro: false)))?["source_lang"] as? String, "ZH")
+    }
+
     func testCloudDecodersAndEmptyAccess() throws {
         let cases: [(CloudProvider.Service, TranslationProviderID, String)] = [
             (.azure(region: "global"), .azure, #"[{"translations":[{"text":"一"}]},{"translations":[{"text":"二"}]}]"#),

@@ -73,6 +73,9 @@ struct OpenAIProvider: TranslationProvider {
                 : "整段译文放进同一个 atst-item。多行原文不可合并或拆分。",
             "原文已是目标语言或没有标准译名时，保留原文，并在结果后附 <atst-translatable>false</atst-translatable>。"
         ]
+        if let source = configuration.sourceLanguage {
+            rules.append("原文语言是\(LanguageDetector.displayName(for: source, in: .chinese))，按这种语言理解。")
+        }
         if phonetic {
             rules.append("英文单词或短语的读音有把握时，在结果后附 <atst-phonetic>/IPA/</atst-phonetic>，其他位置不写读音。")
         } else {

@@ -30,6 +30,19 @@ final class AITranslationTests: XCTestCase {
         }
     }
 
+    func testCompleteRepliesAreAcceptedWhateverTheOrderOfOptionalTags() throws {
+        let replies = [
+            "<atst-result><atst-item>ATST</atst-item><atst-translatable>false</atst-translatable></atst-result>",
+            "<atst-translatable>false</atst-translatable><atst-result><atst-item>ATST</atst-item></atst-result>",
+            "<atst-result><atst-item></atst-item><atst-item>ATST</atst-item></atst-result><atst-translatable>false</atst-translatable>"
+        ]
+        for reply in replies {
+            let parsed = try TranslationOutputParser.parseFinal(reply)
+            XCTAssertEqual(parsed.items, ["ATST"], reply)
+            XCTAssertTrue(parsed.untranslatable, reply)
+        }
+    }
+
     func testTranslationPreservesCodeLineBreaksAndOptionalFields() throws {
         let raw = """
         <atst-result>
@@ -59,7 +72,7 @@ final class AITranslationTests: XCTestCase {
             guard case AppError.noScreenshotText = $0 else { return XCTFail() }
         }
         XCTAssertThrowsError(try TranslationOutputParser.parseScreenshot("")) {
-            guard case AppError.incompleteTranslation = $0 else { return XCTFail() }
+            guard case AppError.aiReplyMalformed = $0 else { return XCTFail() }
         }
     }
 

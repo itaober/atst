@@ -141,7 +141,7 @@ struct ChatCompletionStream {
 
     mutating func consume(_ line: String) throws -> String? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == "event: error" { throw AppError.incompleteTranslation }
+        if trimmed == "event: error" { throw interrupted("error event") }
         guard !done, trimmed.hasPrefix("data:") else { return nil }
         let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
         if payload == "[DONE]" {
@@ -149,25 +149,51 @@ struct ChatCompletionStream {
             return nil
         }
         guard let chunk = try? JSONDecoder().decode(Chunk.self, from: Data(payload.utf8)) else {
-            throw AppError.incompleteTranslation
+            if payload.contains(#""error""#) { throw interrupted("error payload") }
+            AppLogger.note("AI stream rejected: unreadable chunk")
+            throw AppError.aiReplyMalformed
         }
         guard let choice = chunk.choices.first else { return nil }
-        guard !stopped, choice.delta != nil || choice.finishReason != nil,
-              choice.delta?.refusal?.isEmpty != false else { throw AppError.incompleteTranslation }
+        guard choice.delta?.refusal?.isEmpty != false else {
+            AppLogger.note("AI stream rejected: refusal")
+            throw AppError.aiReplyRefused
+        }
+        guard !stopped, choice.delta != nil || choice.finishReason != nil else {
+            AppLogger.note("AI stream rejected: chunk after stop")
+            throw AppError.aiReplyMalformed
+        }
         if let reason = choice.finishReason {
-            guard reason == "stop" else { throw AppError.incompleteTranslation }
-            stopped = true
+            switch reason {
+            case "stop": stopped = true
+            case "length":
+                AppLogger.note("AI stream rejected: finish_reason=length")
+                throw AppError.aiReplyTooLong
+            case "content_filter":
+                AppLogger.note("AI stream rejected: finish_reason=content_filter")
+                throw AppError.aiReplyRefused
+            case "insufficient_system_resource": throw interrupted("finish_reason=insufficient_system_resource")
+            default: throw interrupted("finish_reason=other")
+            }
         }
         guard let delta = choice.delta?.content, !delta.isEmpty else { return nil }
-        guard text.utf8.count + delta.utf8.count <= 1_048_576 else { throw AppError.incompleteTranslation }
+        guard text.utf8.count + delta.utf8.count <= 1_048_576 else {
+            AppLogger.note("AI stream rejected: reply over 1 MB")
+            throw AppError.aiReplyTooLong
+        }
         text += delta
         return delta
     }
 
     func result() throws -> String {
         let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard done || stopped, !result.isEmpty else { throw AppError.incompleteTranslation }
+        guard done || stopped else { throw interrupted("ended before completion") }
+        guard !result.isEmpty else { throw AppError.emptyTranslation }
         return result
+    }
+
+    private func interrupted(_ reason: String) -> AppError {
+        AppLogger.note("AI stream rejected: \(reason)")
+        return .aiReplyInterrupted
     }
 
     private struct Chunk: Decodable {

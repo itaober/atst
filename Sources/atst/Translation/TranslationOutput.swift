@@ -38,9 +38,16 @@ enum TranslationOutputParser {
     }
 
     // Only atst tags are markup. Source code, HTML fragments and ampersands
-    // in the translated content must stay literal.
+    // in the translated content must stay literal. A reply counts as complete
+    // once every tag is closed; the optional tags may sit anywhere around the
+    // items, because models do not always keep them after the result.
     private static func parse(_ raw: String, preview: Bool) throws -> TranslationOutput {
         var rest = raw.drop(while: \.isWhitespace)
+
+        func reject(_ reason: String) -> AppError {
+            if !preview { AppLogger.note("AI reply rejected: \(reason)") }
+            return .aiReplyMalformed
+        }
 
         func consume(_ tag: String) -> Bool {
             guard rest.hasPrefix(tag) else { return false }
@@ -61,43 +68,54 @@ enum TranslationOutputParser {
                 content = showPartial ? partial : ""
                 rest = ""
             } else {
-                throw AppError.incompleteTranslation
+                throw reject("unclosed tag")
             }
             guard !content.contains("<atst-"), !content.contains("</atst-") else {
-                throw AppError.incompleteTranslation
+                throw reject("nested tag")
             }
             return content.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        guard consume("<atst-result>") else { throw AppError.incompleteTranslation }
+        enum Position { case before, inside, after }
+        let optional = ["atst-phonetic", "atst-desc", "atst-translatable"]
+        var position = Position.before
         var items: [String] = []
-        while consume("<atst-item>") {
-            let item = try read(until: "</atst-item>", showPartial: true)
-            if !item.isEmpty {
-                items.append(item)
-            } else if !preview {
-                throw AppError.incompleteTranslation
+        var extras: [String: String] = [:]
+
+        scan: while !rest.isEmpty {
+            if position == .before, consume("<atst-result>") {
+                position = .inside
+            } else if position == .inside, consume("<atst-item>") {
+                let item = try read(until: "</atst-item>", showPartial: true)
+                if !item.isEmpty { items.append(item) }
+            } else if position == .inside, consume("</atst-result>") {
+                position = .after
+            } else if let tag = optional.first(where: { consume("<\($0)>") }) {
+                guard extras[tag] == nil else {
+                    if preview { break scan }
+                    throw reject("repeated optional tag")
+                }
+                extras[tag] = try read(until: "</\(tag)>")
+            } else {
+                if preview { break scan }
+                throw reject(position == .before ? "text before the result" : "unexpected text")
             }
         }
+
         var result = TranslationOutput(result: items.joined(separator: "\n"), items: items, phonetic: nil, description: nil)
-        guard consume("</atst-result>"), !items.isEmpty else {
-            if preview { return result }
-            throw AppError.incompleteTranslation
+        if !preview {
+            guard position == .after else { throw reject("unclosed result") }
+            guard !items.isEmpty else { throw reject("no translation") }
         }
-        var seen = Set<String>()
-        let allowed = ["atst-phonetic", "atst-desc", "atst-translatable"]
-        while !rest.isEmpty {
-            guard let tag = allowed.first(where: { consume("<\($0)>") }), seen.insert(tag).inserted else {
-                if preview { return result }
-                throw AppError.incompleteTranslation
-            }
-            let value = try read(until: "</\(tag)>")
-            if value.isEmpty && (tag != "atst-translatable" || preview) { continue }
+        for (tag, value) in extras where !value.isEmpty || (tag == "atst-translatable" && !preview) {
             switch tag {
             case "atst-phonetic": result.phonetic = value
             case "atst-desc": result.description = value
             default:
-                guard ["true", "false"].contains(value.lowercased()) else { throw AppError.incompleteTranslation }
+                guard ["true", "false"].contains(value.lowercased()) else {
+                    if preview { continue }
+                    throw reject("invalid translatable flag")
+                }
                 result.untranslatable = value.lowercased() == "false"
             }
         }

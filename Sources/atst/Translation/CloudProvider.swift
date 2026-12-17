@@ -8,6 +8,7 @@ struct CloudProvider: OnlineTranslation {
     }
 
     let service: Service
+    var sourceLanguage: String? = nil
     let targetLanguage: String
     let access: String
 
@@ -73,6 +74,7 @@ struct CloudProvider: OnlineTranslation {
             throw AppError.textTooLong
         }
         guard let code = LanguageCode.bcp47(from: targetLanguage) else { throw invalidResponse }
+        let source = sourceLanguage.flatMap(LanguageCode.bcp47)
         var request: URLRequest
         switch service {
         case .azure(let region):
@@ -84,6 +86,9 @@ struct CloudProvider: OnlineTranslation {
                 .init(name: "api-version", value: "3.0"),
                 .init(name: "to", value: LanguageCode.withScript(code))
             ]
+            if let source {
+                components.queryItems?.append(.init(name: "from", value: LanguageCode.withScript(source)))
+            }
             guard let url = components.url else { throw AppError.invalidAzureConfiguration }
             request = URLRequest(url: url)
             let area = region.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -96,15 +101,15 @@ struct CloudProvider: OnlineTranslation {
             request.httpBody = try JSONEncoder().encode(lines.map { ["Text": $0] })
         case .googleCloud:
             request = URLRequest(url: URL(string: "https://translation.googleapis.com/language/translate/v2")!)
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "q": lines, "target": code, "format": "text"
-            ])
+            var body: [String: Any] = ["q": lines, "target": code, "format": "text"]
+            body["source"] = source
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
         case .deepL(let pro):
             let url = pro ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate"
             request = URLRequest(url: URL(string: url)!)
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "text": lines, "target_lang": LanguageCode.withScript(code).uppercased()
-            ])
+            var body: [String: Any] = ["text": lines, "target_lang": LanguageCode.withScript(code).uppercased()]
+            body["source_lang"] = source.map { LanguageDetector.primary($0).uppercased() }
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")

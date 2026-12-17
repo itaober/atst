@@ -33,4 +33,15 @@ struct GlossaryEntry: Codable, Equatable, Identifiable {
     static func canSave(_ text: String) -> Bool {
         !text.isEmpty && text.count <= 80 && text.utf8.count <= 512 && !text.contains(where: \.isNewline)
     }
+
+    func matches(_ text: String, target: String) -> Bool {
+        id == ID(source: text, language: LanguageCode.bcp47(from: target) ?? target)
+    }
+}
+
+extension AppConfiguration {
+    mutating func saveTerm(_ term: GlossaryEntry, replacing edited: GlossaryEntry.ID? = nil) {
+        glossary.removeAll { $0.id == term.id || $0.id == edited }
+        glossary.insert(term, at: 0)
+    }
 }

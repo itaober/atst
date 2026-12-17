@@ -12,6 +12,10 @@ enum AppError: LocalizedError {
     case aiUnavailable
     case aiTimedOut
     case incompleteTranslation
+    case aiReplyMalformed
+    case aiReplyInterrupted
+    case aiReplyTooLong
+    case aiReplyRefused
     case providerRequestFailed(name: String, detail: String)
     case providerUnavailable(name: String, detail: String)
     case providerCoolingDown(name: String)
@@ -51,6 +55,14 @@ enum AppError: LocalizedError {
             return L.pick("AI request failed (HTTP \(status))", "AI 请求失败（HTTP \(status)）")
         case .incompleteTranslation:
             return L.pick("Incomplete translation", "未收到完整译文")
+        case .aiReplyMalformed:
+            return L.pick("Reply in the wrong format, discarded", "回复格式不对，已丢弃")
+        case .aiReplyInterrupted:
+            return L.pick("Reply stopped partway", "回复中途断了")
+        case .aiReplyTooLong:
+            return L.pick("Reply too long, cut off", "回复太长，被截断了")
+        case .aiReplyRefused:
+            return L.pick("The model declined this text", "模型拒绝翻译这段内容")
         case .providerUnavailable(let name, _):
             return L.pick("Can't reach \(name)", "\(name) 无法连接")
         case .providerRequestFailed(let name, _):
@@ -102,16 +114,24 @@ enum AppError: LocalizedError {
             return L.pick("Check your access to the selected model.", "请检查模型访问权限和凭据。")
         case .aiRequestFailed(429):
             return L.pick("Retry later or check your remaining quota.", "请稍后重试，或检查剩余额度。")
-        case .aiRequestFailed(413), .textTooLong:
+        case .aiRequestFailed(413):
             return L.pick("Retry with a smaller selection.", "请缩小选区后重试。")
         case .aiRequestFailed(400), .aiRequestFailed(404), .aiRequestFailed(422):
             return L.pick("Check the AI service address and model name.", "请核对 AI 服务地址和模型名称。")
         case .aiRequestFailed, .providerCoolingDown:
-            return L.pick("Retry later or choose another service.", "请稍后重试，或换一个翻译源。")
+            return L.pick("Retry later or choose another service.", "请稍后重试，或换一个翻译服务。")
         case .providerUnavailable(_, let detail), .providerRequestFailed(_, let detail):
             return detail
         case .emptyTranslation, .incompleteTranslation:
-            return L.pick("Retry or shorten the input.", "请重试，或缩短原文。")
+            return L.pick("Try again.", "请重试。")
+        case .aiReplyMalformed:
+            return L.pick("Trying again usually works.", "通常重试一次就好。")
+        case .aiReplyInterrupted:
+            return L.pick("The network or the service may be busy. Try again shortly.", "可能是网络或服务繁忙，稍后重试。")
+        case .aiReplyTooLong, .textTooLong:
+            return L.pick("Shorten the text, then try again.", "请缩短原文后重试。")
+        case .aiReplyRefused:
+            return L.pick("Rephrase it or use another service.", "换个说法，或换一个翻译服务。")
         case .noScreenshotText:
             return L.pick("Select the text area again or add a recognition language.", "请重新框选文字，或在截图设置中添加识别语言。")
         case .screenRecordingPermissionRequired:
@@ -123,6 +143,19 @@ enum AppError: LocalizedError {
             return nil
         case .screenshotFailed(let detail):
             return detail
+        }
+    }
+}
+
+extension AppError {
+    var isFixedInSettings: Bool {
+        switch self {
+        case .invalidAIBaseURL, .invalidAIConfiguration, .invalidAzureConfiguration, .noTextModelConfigured,
+             .noScreenshotModelConfigured, .visionModelUnsupported,
+             .aiRequestFailed(400), .aiRequestFailed(401), .aiRequestFailed(403), .aiRequestFailed(404), .aiRequestFailed(422):
+            return true
+        default:
+            return false
         }
     }
 }

@@ -25,12 +25,14 @@ struct PinnedNoteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) { content }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            SmoothHeight {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: max(75, layout.maxContentHeight - 48))
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxHeight: max(75, layout.maxContentHeight - 48))
-            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
@@ -53,13 +55,8 @@ struct PinnedNoteView: View {
                 .truncationMode(.middle)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(L.pick("Close note", "关闭便签"))
+            HeaderIconButton(icon: "xmark", title: L.pick("Close note", "关闭便签"), action: onClose)
+                .padding(.trailing, -1)
         }
         .font(.system(size: 11, weight: .medium))
         .background(WindowDragHandle())
@@ -73,9 +70,9 @@ struct PinnedNoteView: View {
             if let ai = segments.ai {
                 if !segments.api.isEmpty { Divider() }
                 AISegmentBlock(
-                    segment: ai, descriptionExpanded: expanded, toggleExpand: { expanded.toggle() },
+                    segment: ai, descriptionExpanded: expanded, toggleExpand: { withAnimation(TooltipMotion.glide) { expanded.toggle() } },
                     phoneticEnabled: phoneticEnabled, smartExplanationEnabled: explanationEnabled,
-                    sourceText: segments.source
+                    sourceText: segments.source, sourceLanguage: segments.choice.source
                 )
             }
         case .screenshotStreaming(_, let output, _, _), .screenshotSuccess(let output, _, _):

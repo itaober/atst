@@ -60,17 +60,19 @@ macOS 菜单栏翻译工具。划词、截图、手动输入，装好就能用�
 <details>
 <summary>浮窗操作和界面截图</summary>
 
-点铅笔修改原文，点语言名称切换方向，点图钉固定译文。点书本保存术语。完全匹配的术语区分大小写，直接在本机返回译文。
+点铅笔修改原文，点左上角箭头返回。点原文或译文的语言名称，可以只为这次翻译换语言。点图钉固定译文，点书本把词语加入术语表。鼠标停在图标上会显示用途。
+
+术语表用来固定词语的译法，区分大小写。单独翻译这个词时，直接在本机返回你的译法。词语出现在句子里时，AI 翻译会照用，在线翻译不会。
 
 <img src="docs/screenshots/tooltip-1.png" alt="翻译浮窗和操作按钮" width="330">
 <img src="docs/screenshots/tooltip-2.png" alt="复制或编辑截图识别出的文字" width="490">
-<img src="docs/screenshots/settings.png" alt="翻译服务和多源对照设置" width="360">
+<img src="docs/screenshots/settings.png" alt="翻译服务和多译文对照设置" width="360">
 
 </details>
 
 ## 翻译服务
 
-默认使用 Google。Google 和 Microsoft 采用非官方接口，可能限流或暂时不可用。想比较译文，在「在线翻译」开启「多源对照」。
+默认使用 Google。Google 和 Microsoft 采用非官方接口，可能限流或暂时不可用。想比较译文，在「在线翻译」开启「同时显示多个译文」。
 
 <details>
 <summary>接入云服务、AI 或本机模型</summary>

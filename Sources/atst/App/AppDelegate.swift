@@ -239,15 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openInput(_ text: String) {
         cancelInput()
         viewModel.cancelTranslation()
-        panelController.showInput(anchor: .mouse, text: text)
+        panelController.showInput(anchor: .mouse, text: text, fromSettings: true)
     }
 
     private func translateText(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         cancelInput()
-        viewModel.cancelTranslation()
-        viewModel.translateSelection(SelectedText(text: trimmed, anchorRect: nil))
+        viewModel.submitInput(trimmed)
     }
 
     private func configureHotKeys(_ configuration: AppConfiguration) {

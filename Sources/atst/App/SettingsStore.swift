@@ -130,7 +130,6 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var lastSavedAt: Date?
     @Published private(set) var loadError: SettingsError?
     @Published var requestedPage: SettingsRoute?
-    @Published var pendingTerm: GlossaryEntry?
     @Published var recordingShortcut = false
     let didOpenPanel = PassthroughSubject<Void, Never>()
     let didClosePanel = PassthroughSubject<Void, Never>()

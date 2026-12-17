@@ -10,7 +10,9 @@ struct TranslationResultView: View {
     var onRetake: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     var onSubmitInput: (String) -> Void = { _ in }
+    var onBack: () -> Void = {}
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var descriptionExpanded: Bool = false
     @State private var lastSeenSourceForExpansion: String = ""
     @State private var showLines = false
@@ -29,19 +31,24 @@ struct TranslationResultView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    content(descriptionExpanded: descriptionExpanded)
+            SmoothHeight(isAnimated: layout.isAnimated, page: page, transition: pageTransition) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        content(descriptionExpanded: descriptionExpanded)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxHeight: max(75, layout.maxContentHeight - 48))
+                .frame(width: preferredTooltipWidth - ContentInset.horizontal * 2)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxHeight: max(75, layout.maxContentHeight - 48))
-            .fixedSize(horizontal: false, vertical: true)
         }
+        .animation(glide, value: page)
         .padding(.horizontal, ContentInset.horizontal)
         .padding(.top, ContentInset.top)
         .padding(.bottom, ContentInset.bottom)
-        .frame(width: preferredTooltipWidth, alignment: .leading)
+        .modifier(GlidingFrame(width: preferredTooltipWidth))
+        .animation(glide, value: preferredTooltipWidth)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(AdaptiveGlassSurface(cornerRadius: cornerRadius))
         .padding(5)
@@ -52,6 +59,20 @@ struct TranslationResultView: View {
         }
     }
 
+    private var glide: Animation? { layout.isAnimated && !reduceMotion ? TooltipMotion.glide : nil }
+
+    private var page: Int {
+        switch viewModel.state {
+        case .input: return 0
+        case .glossary: return 2
+        default: return 1
+        }
+    }
+
+    private var pageTransition: AnyTransition {
+        AnyTransition(PageSlide { [viewModel] in viewModel.isGoingBack })
+    }
+
     private var preferredTooltipWidth: CGFloat {
         if case .input = viewModel.state { return TooltipSizing.preferredWidth(forSource: viewModel.inputText) }
         return TooltipSizing.preferredWidth(forSource: viewModel.state.sourceText)
@@ -59,56 +80,55 @@ struct TranslationResultView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
+            if let backTitle {
+                HeaderIconButton(icon: "chevron.left", title: backTitle, action: onBack)
+                    .padding(.leading, -5)
+            }
             if case .text(let segments) = viewModel.state {
-                Menu {
-                    Section(L.pick("Translate this text to", "仅这次译成")) {
-                        ForEach(TargetLanguagePreset.all, id: \.self) { language in
-                            Button { viewModel.changeTarget(to: language) } label: {
-                                if language == segments.targetLanguage {
-                                    Label(language, systemImage: "checkmark")
-                                } else {
-                                    Text(language)
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    headerLabel
-                }
-                .menuStyle(.borderlessButton)
-                .frame(minWidth: 65, maxWidth: 148, alignment: .leading)
-                .help(L.pick("Change the target for this translation", "仅更改本次翻译的目标语言"))
+                languageMenus(segments)
             } else {
-                headerLabel
+                headerLabel(headerTitle)
             }
             if let dot = statusDot {
                 Circle()
                     .fill(dot.color)
                     .frame(width: 6, height: 6)
-                    .help(dot.tooltipText)
+                    .frame(width: 12, height: 20)
+                    .contentShape(Rectangle())
+                    .panelHelp(dot.tooltipText)
                     .accessibilityLabel(Text(dot.tooltipText))
+                    .padding(.leading, -4)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
 
-            if case .text(let segments) = viewModel.state {
-                headerButton("pencil", L.pick("Edit source text", "编辑原文")) {
-                    viewModel.showInput(text: segments.source)
-                }
-                if GlossaryEntry.canSave(segments.source), segments.hasAnyTerminalSuccess {
-                    headerButton("book.closed", L.pick("Edit glossary entry", "保存或修改术语")) {
-                        viewModel.prepareGlossary()
-                        onOpenSettings()
+            HStack(spacing: 2) {
+                if case .text(let segments) = viewModel.state {
+                    if viewModel.backDestination != .input {
+                        HeaderIconButton(icon: "pencil", title: L.pick("Edit source text", "修改原文")) {
+                            viewModel.editSource(segments.source)
+                        }
+                    }
+                    if GlossaryEntry.canSave(segments.source), segments.hasAnyTerminalSuccess {
+                        HeaderIconButton(
+                            icon: "book.closed", title: L.pick("Always translate this term my way", "加入术语表，固定它的译法"),
+                            action: viewModel.editGlossary
+                        )
                     }
                 }
-            }
-            if anyFromCache {
-                headerButton("arrow.clockwise", L.pick("Refresh without cache", "跳过缓存，重新翻译")) {
-                    viewModel.refresh()
+                if anyFromCache {
+                    HeaderIconButton(
+                        icon: "arrow.clockwise", title: L.pick("Saved result. Translate again", "这是缓存的译文，点击重新翻译")
+                    ) {
+                        viewModel.refresh()
+                    }
                 }
+                if canPin {
+                    HeaderIconButton(icon: "pin", title: L.pick("Keep on screen", "固定在屏幕上"), action: onPin)
+                }
+                HeaderIconButton(icon: "xmark", title: L.pick("Close (Esc)", "关闭（Esc）"), action: onClose)
             }
-            if canPin { headerButton("pin", L.pick("Pin as note", "固定为便签"), onPin) }
-            headerButton("xmark", L.pick("Close", "关闭"), onClose)
+            .padding(.trailing, -1)
         }
         .background(
             WindowDragHandle()
@@ -118,26 +138,77 @@ struct TranslationResultView: View {
         )
     }
 
-    private var headerLabel: some View {
-        Text(headerTitle)
+    private var backTitle: String? {
+        switch viewModel.backDestination {
+        case .settings: return L.pick("Back to settings", "返回设置")
+        case .result: return L.pick("Back to the translation", "返回译文")
+        case .input: return L.pick("Back to editing", "返回修改原文")
+        case nil: return nil
+        }
+    }
+
+    private func headerLabel(_ title: String) -> some View {
+        Text(title)
             .font(.system(size: 11, weight: .medium, design: .rounded))
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
     }
 
-    private func headerButton(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 18, height: 18)
+    private func languageMenus(_ segments: TextSegments) -> some View {
+        HStack(spacing: 0) {
+            languageMenu(
+                segments.sourceLanguage.map { LanguageDetector.displayName(for: $0) } ?? L.pick("Auto", "自动检测"),
+                help: L.pick("Change the source language for this text", "更改原文语言，仅这次生效")
+            ) {
+                Picker(L.pick("Translate from", "原文语言"), selection: Binding(
+                    get: { segments.choice.source }, set: viewModel.changeSource
+                )) {
+                    Text(L.pick("Detect automatically", "自动检测")).tag(String?.none)
+                    Divider()
+                    ForEach(TargetLanguagePreset.sourceCodes, id: \.self) { code in
+                        Text(LanguageDetector.displayName(for: code)).tag(String?.some(code))
+                    }
+                }
+            }
+            Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            languageMenu(
+                TargetLanguagePreset.displayName(segments.targetLanguage),
+                help: L.pick("Change the target language for this text", "更改译文语言，仅这次生效")
+            ) {
+                Picker(L.pick("Translate into", "译文语言"), selection: Binding(
+                    get: { segments.targetLanguage }, set: viewModel.changeTarget
+                )) {
+                    ForEach(TargetLanguagePreset.all, id: \.self) { language in
+                        Text(TargetLanguagePreset.displayName(language)).tag(language)
+                    }
+                }
+            }
+        }
+        .padding(.leading, -5)
+    }
+
+    private func languageMenu<Items: View>(
+        _ title: String, help: String, @ViewBuilder items: () -> Items
+    ) -> some View {
+        Menu {
+            items()
+                .pickerStyle(.inline)
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .lineLimit(1)
+                .padding(.horizontal, 5)
+                .frame(height: 20)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .fixedSize()
-        .accessibilityLabel(title)
-        .help(title)
+        .menuStyle(.button)
+        .buttonStyle(HeaderControlStyle())
+        .menuIndicator(.hidden)
+        .panelHelp(help)
     }
 
     private var headerTitle: String {
@@ -146,12 +217,14 @@ struct TranslationResultView: View {
              .screenshotStreaming(_, _, let model, _),
              .screenshotSuccess(_, _, let model):
             return model.isEmpty ? Branding.appName : model
-        case .text(let segments):
-            return segments.languagePairLabel ?? Branding.appName
         case .input:
-            return L.pick("Type to translate", "输入翻译")
+            return viewModel.backDestination == .result
+                ? L.pick("Edit source text", "修改原文") : L.pick("Type to translate", "输入翻译")
+        case .glossary(let term):
+            return viewModel.configuration.glossary.contains { $0.id == term.id }
+                ? L.pick("Edit glossary term", "修改术语译法") : L.pick("Add to glossary", "加入术语表")
         case .imageConfirmation: return L.pick("Screenshot", "截图翻译")
-        case .idle, .failure:
+        case .idle, .text, .failure:
             return Branding.appName
         }
     }
@@ -164,7 +237,7 @@ struct TranslationResultView: View {
             return !output.result.isEmpty
         case .screenshotSuccess:
             return true
-        case .idle, .input, .imageConfirmation, .screenshotLoading, .failure:
+        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure:
             return false
         }
     }
@@ -197,13 +270,13 @@ struct TranslationResultView: View {
         var tooltipText: String {
             switch self {
             case .success:
-                return L.pick("Translated", "翻译成功")
+                return L.pick("Translated", "翻译完成")
             case .partial:
-                return L.pick("Some services failed", "部分翻译源未返回结果")
+                return L.pick("Some services failed", "部分翻译服务没有返回结果")
             case .untranslatable:
                 return L.pick(
-                    "No standard translation (proper noun / already target language / unrecognised input)",
-                    "无标准译文（专有名词 / 已是目标语言 / 无法识别的输入）"
+                    "Nothing to translate. It may be a name or already in the target language",
+                    "没有对应译文，可能是专有名词，或原文已是目标语言"
                 )
             case .failure:
                 return L.pick("Translation failed", "翻译失败")
@@ -219,7 +292,7 @@ struct TranslationResultView: View {
             return output.untranslatable ? .untranslatable : .success
         case .failure:
             return .failure
-        case .idle, .input, .imageConfirmation, .screenshotLoading, .screenshotStreaming:
+        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .screenshotStreaming:
             return nil
         }
     }
@@ -261,6 +334,8 @@ struct TranslationResultView: View {
             ))
         case .input:
             inputBox
+        case .glossary(let term):
+            GlossaryForm(term: term, saved: viewModel.configuration.glossary, save: viewModel.saveGlossary)
         case .imageConfirmation(let consent):
             imageConfirmation(consent)
         case .text(let segments):
@@ -293,7 +368,7 @@ struct TranslationResultView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(consent.ocrEnabled
                  ? L.pick("No text recognised on this Mac", "本机未识别到文字")
-                 : L.pick("On-device recognition is off", "本机识字已关闭"))
+                 : L.pick("On-device recognition is off", "未开启「在本机识别文字」"))
                 .font(.system(size: 14, weight: .semibold))
             if let destination = consent.destination {
                 Text(L.pick(
@@ -304,14 +379,14 @@ struct TranslationResultView: View {
             } else {
                 Text(L.pick(
                     "The image stayed on your Mac. Enable text recognition or set up an AI model that accepts images.",
-                    "图片未发送。请开启本机识字，或设置支持图片的 AI 模型。"
+                    "图片未发送。请开启「在本机识别文字」，或设置支持图片的 AI 模型。"
                 ))
             }
             HStack {
                 if consent.ocrEnabled || consent.destination != nil {
                     Button(L.pick("Select again", "重新框选"), action: onRetake)
                 } else {
-                    Button(L.pick("Recognition settings", "识字设置")) {
+                    Button(L.pick("Recognition settings", "截图设置")) {
                         viewModel.showGeneralSettings()
                         onOpenSettings()
                     }
@@ -338,11 +413,11 @@ struct TranslationResultView: View {
                 Button {
                     showLines.toggle()
                 } label: {
-                    Label(L.pick("Recognised text", "识别原文"), systemImage: showLines ? "chevron.down" : "chevron.right")
+                    Label(L.pick("Recognised text", "识别出的原文"), systemImage: showLines ? "chevron.down" : "chevron.right")
                 }.buttonStyle(.plain)
                 Spacer()
-                Button(L.pick("Edit lines", "按原行编辑")) { viewModel.showInput(text: lines) }.buttonStyle(.borderless)
-                CopyButton(text: lines, tooltip: L.pick("Copy recognised text", "复制识别文字"))
+                Button(L.pick("Edit text", "修改识别结果")) { viewModel.editSource(lines) }.buttonStyle(.borderless)
+                CopyButton(text: lines, tooltip: L.pick("Copy recognised text", "复制识别结果"))
             }.font(.caption)
             if showLines {
                 Text(lines).font(.system(size: 12)).textSelection(.enabled)
@@ -361,7 +436,11 @@ struct TranslationResultView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !segments.api.isEmpty {
                     APISegmentsBlock(
-                        segments: segments.api, onRetry: viewModel.retry, onDisable: viewModel.disableAPIProvider
+                        segments: segments.api, onRetry: viewModel.retry, onDisable: viewModel.disableAPIProvider,
+                        onSettings: {
+                            viewModel.showOnlineSettings()
+                            onOpenSettings()
+                        }
                     )
                 }
                 if !segments.api.isEmpty && segments.ai != nil {
@@ -372,13 +451,12 @@ struct TranslationResultView: View {
                         segment: ai,
                         descriptionExpanded: expanded,
                         toggleExpand: {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.88, blendDuration: 0.04)) {
-                                descriptionExpanded.toggle()
-                            }
+                            withAnimation(TooltipMotion.glide) { descriptionExpanded.toggle() }
                         },
                         phoneticEnabled: viewModel.configuration.phoneticEnabled,
                         smartExplanationEnabled: viewModel.configuration.smartExplanationEnabled,
                         sourceText: segments.source,
+                        sourceLanguage: segments.choice.source,
                         onRetry: { viewModel.retry(.ai) },
                         onSettings: {
                             viewModel.showAISettings()
@@ -405,8 +483,8 @@ struct TranslationResultView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
                     Text(L.pick(
-                        "Choose an online service or enable AI translation.",
-                        "请选择一个在线翻译源，或启用 AI 翻译。"
+                        "Choose an online service or turn on AI translation.",
+                        "请开启一个在线翻译服务，或开启 AI 翻译。"
                     ))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -417,7 +495,7 @@ struct TranslationResultView: View {
                 viewModel.showOnlineSettings()
                 onOpenSettings()
             } label: {
-                Text(L.pick("Choose a service", "选择翻译源"))
+                Text(L.pick("Choose a service", "选择翻译服务"))
                     .font(.system(size: 12, weight: .medium))
             }
             .controlSize(.small)
@@ -460,7 +538,7 @@ struct TranslationResultView: View {
                     Text(L.pick("Too long. Shorten the text to translate.", "原文太长，请缩短后翻译。"))
                         .font(.caption).foregroundStyle(.orange)
                 } else {
-                    Text(L.pick("Return to translate · Shift+Return for a new line", "回车翻译 · Shift+回车换行"))
+                    Text(L.pick("Return: translate · Shift+Return: new line", "回车翻译 · Shift+回车换行"))
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -538,6 +616,46 @@ struct TranslationResultView: View {
     }
 }
 
+private struct GlossaryForm: View {
+    let saved: [GlossaryEntry]
+    let save: (GlossaryEntry) throws -> Void
+
+    @State private var source: String
+    @State private var translation: String
+    @State private var target: String
+    @State private var failure: String?
+
+    init(term: GlossaryEntry, saved: [GlossaryEntry], save: @escaping (GlossaryEntry) throws -> Void) {
+        self.saved = saved
+        self.save = save
+        _source = State(initialValue: term.source)
+        _translation = State(initialValue: term.translation)
+        _target = State(initialValue: term.targetLanguage)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GlossaryTermEditor(
+                source: $source, translation: $translation, target: $target,
+                saved: saved, focusesTranslation: true
+            ) { term, _ in
+                do {
+                    try save(term)
+                } catch {
+                    failure = (error as? SettingsError)?.errorDescription ?? L.pick("Unable to save the term", "术语保存失败")
+                }
+            }
+            Text(failure ?? L.pick(
+                "Translating just this term shows your version at once. In a sentence, only AI translation follows it.",
+                "以后单独翻译这个词，会直接显示你的译法；出现在句子里时，只有 AI 翻译会照用。"
+            ))
+            .font(.system(size: 11))
+            .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct AISegmentBlock: View {
     let segment: ProviderSegment
     let descriptionExpanded: Bool
@@ -545,6 +663,7 @@ struct AISegmentBlock: View {
     let phoneticEnabled: Bool
     let smartExplanationEnabled: Bool
     let sourceText: String
+    var sourceLanguage: String? = nil
     var onRetry: (() -> Void)? = nil
     var onSettings: (() -> Void)? = nil
 
@@ -557,13 +676,9 @@ struct AISegmentBlock: View {
             footer
             if let description = segment.state.output.description,
                !description.isEmpty,
-               smartExplanationEnabled {
-                CollapsibleSection(
-                    isExpanded: descriptionExpanded,
-                    animation: .spring(response: 0.28, dampingFraction: 0.88, blendDuration: 0.04)
-                ) {
-                    TooltipDescription(markdown: description)
-                }
+               smartExplanationEnabled, descriptionExpanded {
+                TooltipDescription(markdown: description)
+                    .transition(.opacity)
             }
         }
     }
@@ -594,29 +709,7 @@ struct AISegmentBlock: View {
         case .success(let output, _, _, _):
             TranslationItems(output: output)
         case .failure(let error):
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.orange)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(error.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    if let message = error.message {
-                        Text(message)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let onRetry {
-                    Button(L.pick("Retry", "重试"), action: onRetry).controlSize(.small)
-                }
-                if let onSettings {
-                    Button(L.pick("Settings", "设置"), action: onSettings).controlSize(.small)
-                }
-            }
+            SegmentFailureRow(error: error, onRetry: onRetry, onSettings: onSettings)
         }
     }
 
@@ -624,7 +717,7 @@ struct AISegmentBlock: View {
         HStack(spacing: 8) {
             if phoneticEnabled, let phonetic = segment.state.output.phonetic, !phonetic.isEmpty {
                 Button {
-                    speaker.speak(sourceText)
+                    speaker.speak(sourceText, language: sourceLanguage)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "speaker.wave.2.fill")
@@ -637,7 +730,7 @@ struct AISegmentBlock: View {
                     .padding(.horizontal, 6)
                 }
                 .buttonStyle(.borderless)
-                .help(L.pick("Play / \(phonetic)", "朗读 / \(phonetic)"))
+                .panelHelp(L.pick("Play / \(phonetic)", "朗读 / \(phonetic)"))
             }
 
             Spacer(minLength: 4)
@@ -652,9 +745,9 @@ struct AISegmentBlock: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help(descriptionExpanded
-                      ? L.pick("Collapse explanation", "收起释义")
-                      : L.pick("Expand explanation", "展开释义"))
+                .panelHelp(descriptionExpanded
+                      ? L.pick("Collapse explanation", "收起注释")
+                      : L.pick("Expand explanation", "展开注释"))
             }
         }
     }

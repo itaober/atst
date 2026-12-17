@@ -15,7 +15,6 @@ struct MenuBarSettingsView: View {
     @State private var saveDebounceTask: Task<Void, Never>?
     @State private var routeStack: [SettingsRoute] = []
     @State private var confirmReset = false
-    @State private var glossaryID = UUID()
 
     private let panelWidth: CGFloat = 360
 
@@ -60,7 +59,6 @@ struct MenuBarSettingsView: View {
         .onChange(of: settingsStore.configuration) { _, configuration in draft = configuration }
         .onChange(of: settingsStore.requestedPage, initial: true) { _, destination in
             guard let destination else { return }
-            if destination == .glossary { glossaryID = UUID() }
             routeStack = destination == .general ? [] : [destination]
             settingsStore.requestedPage = nil
         }
@@ -122,8 +120,7 @@ struct MenuBarSettingsView: View {
         case .translationPrompts:
             SettingsPromptsPage(draft: $draft, settingsStore: settingsStore, save: save, debouncedSave: debouncedSave)
         case .glossary:
-            GlossaryPage(draft: $draft, save: save, initialEntry: $settingsStore.pendingTerm)
-                .id(glossaryID)
+            GlossaryPage(draft: $draft, save: save)
         }
     }
 

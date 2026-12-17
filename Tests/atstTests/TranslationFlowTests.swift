@@ -158,6 +158,57 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertTrue(test.vm.inputText.isEmpty)
     }
 
+    func testChosenSourceLanguageRepicksTargetAndKeepsItsOwnCache() async throws {
+        let test = TranslationFixture()
+        defer { test.close() }
+        test.query("chat")
+        test.send("聊天")
+        try await test.settle()
+        test.vm.changeSource(to: "fr")
+        XCTAssertEqual(test.segments?.sourceLanguage, "fr")
+        XCTAssertFalse(test.segments?.hasAnyContent ?? true)
+        test.send("猫")
+        try await test.settle()
+        test.vm.changeSource(to: "zh")
+        XCTAssertEqual(test.segments?.targetLanguage, "English")
+        test.vm.changeSource(to: nil)
+        XCTAssertEqual(test.segments?.targetLanguage, "简体中文")
+        guard case .success(let output, _, true, _) = test.segments?.api.first?.state else {
+            return XCTFail("Expected the automatic result to come from the cache")
+        }
+        XCTAssertEqual(output.result, "聊天")
+    }
+
+    func testGoingBackWalksTheSamePathWithoutNewRequests() async throws {
+        let test = TranslationFixture { $0.secondaryTargetLanguage = "" }
+        defer { test.close() }
+        test.query("hello")
+        XCTAssertNil(test.vm.backDestination)
+        test.vm.editSource("hello")
+        XCTAssertEqual(test.vm.backDestination, .result)
+        test.send("你好")
+        test.vm.goBack()
+        try await test.settle()
+        XCTAssertEqual(test.segments?.api.first?.state.output.result, "你好")
+        XCTAssertNil(test.vm.backDestination)
+
+        test.vm.editSource("hello")
+        test.vm.inputText = "world"
+        test.vm.submitInput("world")
+        XCTAssertEqual(test.vm.backDestination, .input)
+        test.vm.goBack()
+        XCTAssertEqual(test.vm.inputText, "world")
+        XCTAssertEqual(test.vm.backDestination, .result)
+        test.vm.goBack()
+        XCTAssertEqual(test.segments?.source, "hello")
+        XCTAssertEqual(test.stats.dailyCounts(days: 1).first?.total, 2)
+
+        test.vm.showInput(fromSettings: true)
+        XCTAssertEqual(test.vm.backDestination, .settings)
+        test.query("again")
+        XCTAssertNil(test.vm.backDestination)
+    }
+
     func testRetryOnlyOneServiceAndStopStaleWrites() async throws {
         let test = TranslationFixture {
             $0.setComparison(true)
@@ -329,13 +380,38 @@ final class TranslationFlowTests: XCTestCase {
         XCTAssertTrue(test.services.isEmpty)
         XCTAssertEqual(test.segments?.api.first?.id, .glossary)
         XCTAssertEqual(test.vm.state.currentOutput.result, "服务级别协议")
-        test.vm.prepareGlossary()
-        XCTAssertEqual(test.store.requestedPage, .glossary)
-        XCTAssertEqual(test.store.pendingTerm?.translation, "服务级别协议")
+        test.vm.editGlossary()
+        guard case .glossary(let saved) = test.vm.state else { return XCTFail("glossary form not shown") }
+        XCTAssertEqual(saved.translation, "服务级别协议")
+        test.vm.goBack()
         test.vm.changeTarget(to: "English")
         XCTAssertEqual(test.segments?.api.first?.id, .google)
         test.query("sla")
         XCTAssertEqual(test.segments?.api.first?.id, .google)
         XCTAssertTrue(GlossaryEntry.normalized([.init(source: "ok\nno", translation: "test", targetLanguage: "English")]).isEmpty)
+    }
+
+    func testSavingATermFromTheResultKeepsEveryTranslationWithoutNewRequests() async throws {
+        let test = TranslationFixture { $0.secondaryTargetLanguage = "" }
+        defer { test.close() }
+        test.query("bank")
+        test.send("银行")
+        try await test.settle()
+        test.vm.editGlossary()
+        XCTAssertEqual(test.vm.state, .glossary(.init(source: "bank", translation: "银行", targetLanguage: "简体中文")))
+        XCTAssertEqual(test.vm.backDestination, .result)
+        try test.vm.saveGlossary(.init(source: "bank", translation: "河岸", targetLanguage: "简体中文"))
+        XCTAssertEqual(test.store.configuration.glossary.first?.translation, "河岸")
+        XCTAssertEqual(test.segments?.api.map(\.id), [.glossary, .google])
+        XCTAssertEqual(test.segments?.api.last?.state.output.result, "银行")
+        XCTAssertNil(test.vm.backDestination)
+        XCTAssertEqual(test.stats.dailyCounts(days: 1).first?.total, 1)
+
+        test.vm.editGlossary()
+        guard case .glossary(let saved) = test.vm.state else { return XCTFail("glossary form not shown") }
+        XCTAssertEqual(saved.translation, "河岸")
+        try test.vm.saveGlossary(.init(source: "bank", translation: "Bank", targetLanguage: "English"))
+        XCTAssertEqual(test.segments?.api.first?.state.output.result, "河岸")
+        XCTAssertEqual(test.store.configuration.glossary.count, 2)
     }
 }
