@@ -6,6 +6,10 @@ All notable changes are recorded here. Each version section is what gets pasted 
 
 ## Unreleased
 
+- Text, dividers and copy buttons in the popover show the right colors in Dark Mode and over dark backgrounds.
+- New app icon: a playful Mac popover on white.
+- The README opens with screenshots of the popover, Dark Mode and a dragged-out result.
+
 ## v0.9.0
 
 - Translations open in a system popover whose arrow points at the selected text. Apps that don't report where the text is, and large screenshot regions, point at the pointer instead.

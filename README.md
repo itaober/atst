@@ -14,6 +14,14 @@ Translate selections, screenshots, or text you type in the macOS menu bar. No ac
 
 </div>
 
+<p align="center">
+  <img src="docs/screenshots/popover-light.png" alt="A popover pointing at the selected word" width="720">
+</p>
+<p align="center">
+  <img src="docs/screenshots/popover-dark.png" alt="Dark mode with an AI explanation" width="49%">
+  <img src="docs/screenshots/pinned.png" alt="A result dragged out to sit next to the text" width="49%">
+</p>
+
 ## Install
 
 **Apple silicon · macOS 14 or later.** On an Intel Mac, [build from source](#build-from-source).
@@ -58,14 +66,12 @@ A failed download or signature check leaves your current version in place. macOS
 Shortcuts need **Accessibility**. Screenshots also need **Screen Recording**. Click the gear beside each shortcut in atst to open the corresponding system setting.
 
 <details>
-<summary>Result controls and screenshots</summary>
+<summary>Result controls and settings</summary>
 
 The result opens in a popover that points at the selected text. Edit the source with the pencil. Click either language to change it for this translation only. Pin the result to keep it on screen, or click the book to add a term to the glossary. Hover over any icon to see what it does.
 
 The glossary fixes how a term is translated. Matching is case-sensitive. Translating the term on its own returns your version from your Mac. In a sentence, AI translation follows it, but online services don’t.
 
-<img src="docs/screenshots/tooltip-1.png" alt="Translation controls" width="330">
-<img src="docs/screenshots/tooltip-2.png" alt="Recognized text you can copy or edit" width="490">
 <img src="docs/screenshots/settings.png" alt="Translation services and comparison settings" width="360">
 
 </details>

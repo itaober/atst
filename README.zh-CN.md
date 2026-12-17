@@ -14,6 +14,14 @@ macOS 菜单栏翻译工具。划词、截图、手动输入，装好就能用�
 
 </div>
 
+<p align="center">
+  <img src="docs/screenshots/popover-light.png" alt="气泡指向选中的单词" width="720">
+</p>
+<p align="center">
+  <img src="docs/screenshots/popover-dark.png" alt="深色模式下的 AI 解释" width="49%">
+  <img src="docs/screenshots/pinned.png" alt="拖出来放在文字旁边的译文" width="49%">
+</p>
+
 ## 安装
 
 **Apple 芯片 · macOS 14 或更高版本**。Intel Mac 请[从源码构建](#从源码构建)。
@@ -58,14 +66,12 @@ macOS 菜单栏翻译工具。划词、截图、手动输入，装好就能用�
 全局快捷键需要「辅助功能」，截图还需要「屏幕录制」。点 atst 里快捷键旁的齿轮，可以直接打开对应的系统设置。
 
 <details>
-<summary>浮窗操作和界面截图</summary>
+<summary>浮窗操作和设置</summary>
 
 译文以气泡弹出，箭头指向选中的文字。点铅笔修改原文。点原文或译文的语言名称，可以只为这次翻译换语言。点图钉固定译文，点书本把词语加入术语表。鼠标停在图标上会显示用途。
 
 术语表用来固定词语的译法，区分大小写。单独翻译这个词时，直接在本机返回你的译法。词语出现在句子里时，AI 翻译会照用，在线翻译不会。
 
-<img src="docs/screenshots/tooltip-1.png" alt="翻译浮窗和操作按钮" width="330">
-<img src="docs/screenshots/tooltip-2.png" alt="复制或编辑截图识别出的文字" width="490">
 <img src="docs/screenshots/settings.png" alt="翻译服务和多译文对照设置" width="360">
 
 </details>
