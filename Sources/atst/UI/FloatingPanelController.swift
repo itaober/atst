@@ -22,7 +22,6 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     private var outsideClickGlobalMonitor: Any?
     private var outsideClickLocalMonitor: Any?
     private var lastAppliedContentSize: NSSize?
-    private var expectedCloses = 0
 
     private var noteControllers: [PinnedNoteController] = []
 
@@ -89,7 +88,6 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         ensureSized()
 
         if popover.isShown {
-            expectedCloses += 1
             popover.animates = false
             popover.close()
         }
@@ -105,7 +103,6 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         stopDismissalMonitors()
         tooltipLayout.isAnimated = false
         if popover.isShown {
-            expectedCloses += 1
             popover.animates = true
             popover.close()
         } else {
@@ -170,17 +167,16 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         if viewModel.state.takesTyping { takeKeyStatus() }
     }
 
+    /// AppKit asks before closing on its own, for example on Esc while the
+    /// editor has the keyboard. Route that through `close()` so the run is
+    /// cancelled and the monitors stop like any other dismissal.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        DispatchQueue.main.async { [weak self] in self?.close() }
+        return false
+    }
+
     func popoverDidClose(_ notification: Notification) {
         if !popover.isShown { anchorWindow.orderOut(nil) }
-        if expectedCloses > 0 {
-            expectedCloses -= 1
-            return
-        }
-        // AppKit closed it on its own, for example Esc while the editor has the keyboard.
-        stopDismissalMonitors()
-        tooltipLayout.isAnimated = false
-        viewModel.cancelTranslation()
-        onDismiss()
     }
 
     // MARK: - Pin handling

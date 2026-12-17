@@ -241,7 +241,9 @@ struct TranslationResultView: View {
         case .failure(let error):
             failureBlock(error)
             HStack {
-                Button(L.pick("Type text", "手动输入")) { viewModel.showInput() }
+                Button(L.pick("Type text", "手动输入")) {
+                    if viewModel.backDestination == .input { onBack() } else { viewModel.showInput() }
+                }
                 if error.canRetake {
                     Button(L.pick("Select again", "重新框选"), action: onRetake)
                 }
