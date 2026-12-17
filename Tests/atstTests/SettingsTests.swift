@@ -226,4 +226,26 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(store.configuration.access == config.access)
         XCTAssertFalse(store.configuration.smartExplanationEnabled)
     }
+
+    func testLoginItemTurnsOnOnceAndOnlyForNewInstalls() throws {
+        let installed = "/Applications/atst.app"
+        let cases: [(earlier: String?, path: String, turnsOn: Int, offered: Bool)] = [
+            (nil, installed, 1, true),
+            (AppConfiguration.storageKey, installed, 0, true),
+            (LoginItem.earlierLaunchKey, installed, 0, true),
+            (nil, "/Volumes/atst/atst.app", 0, false),
+            (nil, "/private/var/folders/x/AppTranslocation/y/d/atst.app", 0, false),
+        ]
+        for item in cases {
+            let suite = "atst.settings.tests." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            if let key = item.earlier { defaults.set(Data("{}".utf8), forKey: key) }
+            var turnedOn = 0
+            LoginItem.turnOnForNewInstall(defaults: defaults, bundlePath: item.path) { turnedOn += 1 }
+            LoginItem.turnOnForNewInstall(defaults: defaults, bundlePath: item.path) { turnedOn += 1 }
+            XCTAssertEqual(turnedOn, item.turnsOn, item.path)
+            XCTAssertEqual(defaults.bool(forKey: LoginItem.offeredKey), item.offered, item.path)
+        }
+    }
 }

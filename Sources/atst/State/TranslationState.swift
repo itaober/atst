@@ -158,12 +158,15 @@ struct DisplayError: Equatable {
     var message: String?
     var canRetake = false
     var isFixedInSettings = false
+    var permission: Permission?
 
     init(_ error: Error) {
         let fallback = L.pick("Something went wrong", "出错了")
         if let localizedError = error as? AppError {
             switch localizedError {
             case .screenshotFailed, .noScreenshotText, .visionModelUnsupported: canRetake = true
+            case .accessibilityPermissionRequired: permission = .accessibility
+            case .screenRecordingPermissionRequired: permission = .screenRecording
             default: break
             }
             title = localizedError.errorDescription ?? fallback

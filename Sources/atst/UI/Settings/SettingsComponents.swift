@@ -30,26 +30,41 @@ struct SettingsSection<Content: View>: View {
     }
 }
 
+extension VerticalAlignment {
+    private enum SettingsTitle: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    /// Controls beside a `SettingsLabel` line up with its title, as in System
+    /// Settings, however far the subtitle wraps.
+    static let settingsTitle = VerticalAlignment(SettingsTitle.self)
+}
+
 struct SettingsLabel: View {
     let title: String
     var subtitle: String? = nil
     var needsAttention = false
+
+    private static let subtitleSize: CGFloat = 10
+    private static let subtitleCapHeight = NSFont.systemFont(ofSize: subtitleSize).capHeight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
+                .alignmentGuide(.settingsTitle) { $0[VerticalAlignment.center] }
             if let subtitle {
-                HStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if needsAttention {
                         Circle()
                             .fill(.orange)
                             .frame(width: 6, height: 6)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.subtitleCapHeight / 2 }
                             .accessibilityHidden(true)
                     }
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: Self.subtitleSize))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -67,7 +82,7 @@ struct SettingsRow<Control: View>: View {
     @ViewBuilder var control: () -> Control
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .settingsTitle, spacing: 10) {
             SettingsLabel(title: title, subtitle: subtitle, needsAttention: needsAttention)
             Spacer(minLength: 4)
             control()
@@ -183,16 +198,16 @@ struct SettingsPermissionRow: View {
         ) {
             HStack(spacing: 4) {
                 Button(action: record) {
-                    HStack(spacing: 4) {
-                        Text(isRecording ? L.pick("Press keys…", "按下组合键…") : shortcut)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        Image(systemName: isRecording ? "record.circle" : "pencil")
-                            .font(.system(size: 10))
-                    }
-                    .foregroundStyle(isRecording ? Color.accentColor : Color.secondary)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 5)
-                    .contentShape(Rectangle())
+                    Text(isRecording ? L.pick("Press keys…", "按下组合键…") : shortcut)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 40, minHeight: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isRecording ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.07))
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L.pick("Change shortcut", "修改快捷键"))

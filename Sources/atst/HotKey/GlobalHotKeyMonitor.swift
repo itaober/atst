@@ -1,8 +1,10 @@
 import AppKit
-import ApplicationServices
 import Carbon
-import CoreGraphics
 
+/// Global shortcuts through the system hot key service, which needs no
+/// permission, so a shortcut pressed before Accessibility is granted can
+/// still explain what it needs. Esc is registered only while something it
+/// closes is up; the rest of the time it reaches the user's app.
 final class GlobalHotKeyMonitor {
     struct Binding {
         let keyCode: UInt32
@@ -10,141 +12,90 @@ final class GlobalHotKeyMonitor {
         let action: () -> Void
     }
 
-    private(set) var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    var onEscape: () -> Void = {}
+
+    private static let signature: OSType = 0x6174_7374
+    private static let escapeID = UInt32.max
     private var bindings: [Binding] = []
-    /// Called on a bare Esc keyDown (no modifiers); return true to swallow
-    /// it. The tooltip never becomes key — atst stays inactive after ⌥D so
-    /// the user's app keeps focus — so this tap is the only place that
-    /// sees the keystroke.
-    var onEscape: (() -> Bool)?
-    var isRecordingShortcut: () -> Bool = { false }
-    private var isStarted = false
+    private var bindingKeys: [EventHotKeyRef] = []
+    private var escapeKey: EventHotKeyRef?
+    private var wantsEscape = false
+    private var isSuspended = false
+    private var handler: EventHandlerRef?
+
+    init() {
+        var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetEventDispatcherTarget(), { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            let status = GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &id
+            )
+            guard status == noErr, id.signature == GlobalHotKeyMonitor.signature else { return OSStatus(eventNotHandledErr) }
+            let monitor = Unmanaged<GlobalHotKeyMonitor>.fromOpaque(context).takeUnretainedValue()
+            DispatchQueue.main.async { monitor.fire(id.id) }
+            return noErr
+        }, 1, &pressed, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    deinit {
+        stop()
+        if let handler { RemoveEventHandler(handler) }
+    }
 
     func update(bindings: [Binding]) {
         self.bindings = bindings
+        refreshBindings()
     }
 
-    @discardableResult
-    func start() -> Bool {
-        if isStarted, eventTap != nil {
-            return true
-        }
-        stop()
+    func setEscapeEnabled(_ enabled: Bool) {
+        wantsEscape = enabled
+        refreshEscape()
+    }
 
-        guard PermissionChecker.isAccessibilityTrusted else {
-            return false
-        }
-
-        let mask = 1 << CGEventType.keyDown.rawValue
-        let selfPointer = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: CGEventMask(mask),
-            callback: globalHotKeyTapCallback,
-            userInfo: selfPointer
-        ) else {
-            return false
-        }
-
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
-        self.eventTap = tap
-        self.runLoopSource = source
-        self.isStarted = true
-        return true
+    /// Releases every shortcut while the recorder in Settings listens for one.
+    func setSuspended(_ suspended: Bool) {
+        guard isSuspended != suspended else { return }
+        isSuspended = suspended
+        refreshBindings()
+        refreshEscape()
     }
 
     func stop() {
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-        }
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-        }
-        eventTap = nil
-        runLoopSource = nil
-        isStarted = false
+        setSuspended(true)
     }
 
-    func reenableIfNeeded() {
-        guard let tap = eventTap else {
-            return
-        }
-        if !CGEvent.tapIsEnabled(tap: tap) {
-            AppLogger.log("CGEventTap was disabled, re-enabling")
-            CGEvent.tapEnable(tap: tap, enable: true)
+    private func refreshBindings() {
+        bindingKeys.forEach { UnregisterEventHotKey($0) }
+        bindingKeys = isSuspended ? [] : bindings.enumerated().compactMap { index, binding in
+            register(keyCode: binding.keyCode, modifiers: binding.modifiers, id: UInt32(index))
         }
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            AppLogger.log("CGEventTap disabled by system type=\(type.rawValue), re-enabling")
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
-            return Unmanaged.passUnretained(event)
+    private func refreshEscape() {
+        let escape = wantsEscape && !isSuspended
+        if escape, escapeKey == nil {
+            escapeKey = register(keyCode: UInt32(kVK_Escape), modifiers: 0, id: Self.escapeID)
+        } else if !escape, let key = escapeKey {
+            UnregisterEventHotKey(key)
+            escapeKey = nil
         }
+    }
 
-        guard type == .keyDown,
-              event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        let handled = handleKeyDown(
-            keyCode: UInt32(event.getIntegerValueField(.keyboardEventKeycode)),
-            modifiers: Self.carbonModifiers(from: event.flags),
-            isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+    private func register(keyCode: UInt32, modifiers: UInt32, id: UInt32) -> EventHotKeyRef? {
+        var key: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            keyCode, modifiers, EventHotKeyID(signature: Self.signature, id: id),
+            GetEventDispatcherTarget(), 0, &key
         )
-        return handled ? nil : Unmanaged.passUnretained(event)
+        if status != noErr { AppLogger.note("hot key \(keyCode)/\(modifiers) not registered: \(status)") }
+        return key
     }
 
-    func handleKeyDown(keyCode: UInt32, modifiers: UInt32, isRepeat: Bool) -> Bool {
-        guard !isRecordingShortcut() else { return false }
-        if keyCode == UInt32(kVK_Escape), modifiers == 0 {
-            return onEscape?() ?? false
-        }
-        guard let binding = bindings.first(where: { $0.keyCode == keyCode && $0.modifiers == modifiers }) else {
-            return false
-        }
-        if !isRepeat {
-            DispatchQueue.main.async { binding.action() }
-        }
-        return true
+    private func fire(_ id: UInt32) {
+        if id == Self.escapeID { return onEscape() }
+        guard !isSuspended, bindings.indices.contains(Int(id)) else { return }
+        bindings[Int(id)].action()
     }
-
-    static func carbonModifiers(from flags: CGEventFlags) -> UInt32 {
-        var modifiers: UInt32 = 0
-        if flags.contains(.maskCommand) {
-            modifiers |= UInt32(cmdKey)
-        }
-        if flags.contains(.maskAlternate) {
-            modifiers |= UInt32(optionKey)
-        }
-        if flags.contains(.maskControl) {
-            modifiers |= UInt32(controlKey)
-        }
-        if flags.contains(.maskShift) {
-            modifiers |= UInt32(shiftKey)
-        }
-        return modifiers
-    }
-}
-
-private func globalHotKeyTapCallback(
-    proxy: CGEventTapProxy,
-    type: CGEventType,
-    event: CGEvent,
-    userInfo: UnsafeMutableRawPointer?
-) -> Unmanaged<CGEvent>? {
-    guard let userInfo else {
-        return Unmanaged.passUnretained(event)
-    }
-    let monitor = Unmanaged<GlobalHotKeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
-    return monitor.handle(type: type, event: event)
 }

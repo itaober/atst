@@ -8,6 +8,13 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     private let onRetake: () -> Void
     private let onDismiss: () -> Void
     private let onOpenSettings: () -> Void
+    private let onGrantPermission: (Permission) -> Void
+    /// Whether Esc has something to close: the popover, or a window that
+    /// closes like one.
+    var onDismissibleChange: (Bool) -> Void = { _ in }
+    /// Set when `show` is called and cleared when `close` is, so Esc works
+    /// through the open animation and stops at the start of the close.
+    private var isPresented = false
     private let onSubmitInput: (String) -> Void
 
     private let tooltipLayout = TooltipLayout()
@@ -34,11 +41,13 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         onOpenSettings: @escaping () -> Void = {},
         onSubmitInput: @escaping (String) -> Void = { _ in },
         onRetake: @escaping () -> Void = {},
-        onDismiss: @escaping () -> Void = {}
+        onDismiss: @escaping () -> Void = {},
+        onGrantPermission: @escaping (Permission) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
         self.onRetake = onRetake
         self.onDismiss = onDismiss
+        self.onGrantPermission = onGrantPermission
         self.onOpenSettings = onOpenSettings
         self.onSubmitInput = onSubmitInput
         super.init()
@@ -92,9 +101,12 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         popover.show(relativeTo: anchorWindow.anchorView.bounds, of: anchorWindow.anchorView, preferredEdge: side.edge)
         configurePopoverWindow()
         startDismissalMonitors()
+        isPresented = true
+        reportDismissible()
     }
 
     func close() {
+        isPresented = false
         stopDismissalMonitors()
         tooltipLayout.isAnimated = false
         if popover.isShown {
@@ -105,9 +117,10 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         }
         viewModel.cancelTranslation()
         onDismiss()
+        reportDismissible()
     }
 
-    /// Esc handler fed by the global hotkey tap. The popover is shown without
+    /// Esc handler fed by the global hot key. The popover is shown without
     /// becoming key, so a local key monitor would never see Esc. An unpinned
     /// window goes the same way as a popover.
     @discardableResult
@@ -184,7 +197,11 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
-        if !popover.isShown { anchorWindow.orderOut(nil) }
+        if !popover.isShown {
+            anchorWindow.orderOut(nil)
+            isPresented = false
+        }
+        reportDismissible()
         guard let pinned = pendingPin else { return }
         pendingPin = nil
         let reason = notification.userInfo?[NSPopover.closeReasonUserInfoKey] as? String
@@ -241,9 +258,16 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     private func keep(_ pinned: PinnedWindowController) {
         pinned.onClose = { [weak self, weak pinned] in
             self?.pinnedWindows.removeAll { $0 === pinned }
+            self?.reportDismissible()
         }
+        pinned.onPinnedChange = { [weak self] in self?.reportDismissible() }
         pinned.show()
         pinnedWindows.append(pinned)
+        reportDismissible()
+    }
+
+    private func reportDismissible() {
+        onDismissibleChange(isPresented || pinnedWindows.contains { !$0.isPinned })
     }
 
     private func startDismissalMonitors() {
@@ -301,6 +325,10 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
             onOpenSettings: { [weak self] in
                 self?.close()
                 self?.onOpenSettings()
+            },
+            onGrantPermission: { [weak self] permission in
+                self?.close()
+                self?.onGrantPermission(permission)
             },
             onSubmitInput: { [weak self] text in
                 self?.onSubmitInput(text)
@@ -447,6 +475,7 @@ private final class PinnedWindowController {
     private var outsideClickLocalMonitor: Any?
 
     var onClose: (() -> Void)?
+    var onPinnedChange: (() -> Void)?
     var window: NSWindow { panel }
     var hasUnfinishedWork: Bool { viewModel.state.hasUnfinishedWork }
     var isPinned: Bool { windowState.isPinned }
@@ -516,6 +545,7 @@ private final class PinnedWindowController {
     func setPinned(_ pinned: Bool) {
         guard windowState.isPinned != pinned else { return }
         windowState.isPinned = pinned
+        defer { onPinnedChange?() }
         if pinned { return stopOutsideClickMonitors() }
         outsideClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in self?.close() }

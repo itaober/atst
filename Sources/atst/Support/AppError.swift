@@ -30,7 +30,7 @@ enum AppError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .accessibilityPermissionRequired:
-            return L.pick("Accessibility permission required", "需要辅助功能权限")
+            return L.pick("\(Permission.accessibility.name) permission required", "需要\(Permission.accessibility.name)权限")
         case .noSelectedText:
             return L.pick("No selected text", "没有取到选中的文本")
         case .invalidAIBaseURL:
@@ -78,7 +78,7 @@ enum AppError: LocalizedError {
         case .visionModelUnsupported:
             return L.pick("This model does not accept images", "此模型不支持图片")
         case .screenRecordingPermissionRequired:
-            return L.pick("Screen recording permission required", "需要屏幕录制权限")
+            return L.pick("\(Permission.screenRecording.name) permission required", "需要\(Permission.screenRecording.name)权限")
         case .screenshotCancelled:
             return L.pick("Screenshot cancelled", "已取消截图")
         case .screenshotFailed:
@@ -89,10 +89,15 @@ enum AppError: LocalizedError {
     var recoverySuggestion: String? {
         switch self {
         case .accessibilityPermissionRequired:
-            return L.pick(
-                "Allow atst under System Settings → Privacy & Security → Accessibility, then try again.",
-                "请在系统设置 → 隐私与安全性 → 辅助功能中允许 atst，然后再试一次。"
-            )
+            return PermissionChecker.usesProtectionOverride
+                ? L.pick(
+                    "atst needs it for the whole Mac to read the text you select in any app.",
+                    "atst 要读取各个 App 里选中的文字，需要对整台 Mac 开启。"
+                )
+                : L.pick(
+                    "atst needs it to read the text you select.",
+                    "atst 要读取你选中的文字才能翻译。"
+                )
         case .noSelectedText:
             return L.pick("Select text or type it in the translation window.", "请选中文字，或在翻译窗口输入。")
         case .invalidAIBaseURL:
@@ -136,8 +141,8 @@ enum AppError: LocalizedError {
             return L.pick("Select the text area again or add a recognition language.", "请重新框选文字，或在截图设置中添加识别语言。")
         case .screenRecordingPermissionRequired:
             return L.pick(
-                "Allow atst under System Settings → Privacy & Security → Screen Recording, then try again.",
-                "请在系统设置 → 隐私与安全性 → 屏幕录制中允许 atst，然后重试。"
+                "atst needs it to read the area you select.",
+                "atst 要读取你框选的区域才能识别文字。"
             )
         case .screenshotCancelled:
             return nil
