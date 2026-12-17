@@ -4,9 +4,8 @@ import SwiftUI
 
 // MARK: - Visual effect background
 
-/// Shared NSVisualEffectView backdrop used by both the live tooltip and
-/// pinned notes. Corner radius is applied at the layer level so AppKit
-/// owns the rounded clip — this avoids the visible lag you get when SwiftUI
+/// NSVisualEffectView backdrop. Corner radius is applied at the layer level
+/// so AppKit owns the rounded clip — this avoids the visible lag you get when SwiftUI
 /// tries to clip a hosted NSVisualEffectView during a frame-by-frame resize.
 struct VisualEffectBackground: NSViewRepresentable {
     let material: NSVisualEffectView.Material
@@ -260,8 +259,6 @@ private struct PanelHelp: NSViewRepresentable {
 }
 
 extension View {
-    /// SwiftUI's `onHover` stays silent while atst is in the background,
-    /// which is how every floating window is used.
     func onPointerHover(_ action: @escaping (Bool) -> Void) -> some View {
         background(PointerTracker(onChange: action))
     }
@@ -469,21 +466,8 @@ enum TooltipSizing {
 
 // MARK: - Live tooltip layout state
 
-/// Carries the maximum height the tooltip's scrollable content can occupy.
-///
-/// `FloatingPanelController` updates this whenever the panel's position
-/// changes (on initial `show`, on `setContentSize`, and on every drag
-/// completion). The SwiftUI view applies it as `frame(maxHeight: ...)`
-/// on its inner `ScrollView`, so:
-///
-///   - When natural content height ≤ `maxContentHeight`, the ScrollView
-///     reports the content's natural height and shows no scroll bar.
-///   - When natural content height > `maxContentHeight`, the ScrollView
-///     caps at that height and a scroll bar appears.
-///
-/// Drag the panel to a screen position with more room above the bottom
-/// edge, and the limit grows; if the content now fits, the scroll bar
-/// disappears automatically.
+/// The room the result has on screen: the popover's side of the selection,
+/// or below a pinned window's top edge. Content taller than this scrolls.
 @MainActor
 final class TooltipLayout: ObservableObject {
     /// `.infinity` means "no cap" — used during the very first layout pass
@@ -495,15 +479,8 @@ final class TooltipLayout: ObservableObject {
 
 // MARK: - Window drag handle
 
-/// A transparent AppKit shim used as the `.background` of a SwiftUI view
-/// to make that region drag the enclosing `NSWindow` when the user
-/// presses-and-drags. Layered behind the tooltip's header HStack so the
-/// model-name strip + spacer area initiate window drag, while the inline
-/// buttons (refresh / pin / close) continue to capture their own clicks
-/// because they sit *on top* of the background.
-///
-/// Pairs with `panel.isMovable = true`. Cursor switches to `openHand`
-/// when hovering over the drag area so the affordance is discoverable.
+/// Drags the window from empty space when used as a background. Moving by
+/// the whole window background would take drags meant to select text.
 struct WindowDragHandle: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         DragInitiatorView()

@@ -58,4 +58,12 @@ final class AnchorTests: XCTestCase {
         XCTAssertEqual(cramped.edge, .maxY)
         XCTAssertEqual(cramped.maxContentHeight, 675)
     }
+
+    func testScreenIsChosenFromTheSelectionNotThePointer() {
+        let pointerOnLaptop = NSPoint(x: 700, y: 400)
+        let selectionAbove = NSRect(x: 300, y: 1200, width: 80, height: 18)
+        XCTAssertEqual(PopoverPlacement.screenPoint(for: .rect(selectionAbove), mouse: pointerOnLaptop), NSPoint(x: 340, y: 1209))
+        XCTAssertEqual(PopoverPlacement.screenPoint(for: .point(NSPoint(x: 10, y: 1300)), mouse: pointerOnLaptop), NSPoint(x: 10, y: 1300))
+        XCTAssertEqual(PopoverPlacement.screenPoint(for: .mouse, mouse: pointerOnLaptop), pointerOnLaptop)
+    }
 }

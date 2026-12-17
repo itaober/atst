@@ -46,8 +46,6 @@ struct MenuBarSettingsView: View {
                 .disabled(updateChecker.isUpdating)
         }
         .frame(width: panelWidth)
-        // No border: the panel's chrome already provides shadow and rounded
-        // edges via the host view layer (StatusBarController.makePanel).
         .modifier(AdaptiveGlassSurface(
             cornerRadius: 14,
             fallbackMaterial: .menu

@@ -16,9 +16,6 @@ struct TranslationResultView: View {
     var onBack: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var descriptionExpanded: Bool = false
-    @State private var lastSeenSourceForExpansion: String = ""
-    @State private var showLines = false
     @FocusState private var inputFocused: Bool
 
     /// Text carries about 2pt of leading above its ink, and the bar's 22pt
@@ -45,7 +42,7 @@ struct TranslationResultView: View {
             VStack(alignment: .leading, spacing: 0) {
                 FadingScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        content(descriptionExpanded: descriptionExpanded)
+                        content(descriptionExpanded: viewModel.expansion.showsDescription)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -82,7 +79,7 @@ struct TranslationResultView: View {
         .readSize(onContentSizeChange)
         .onReceive(viewModel.$state) { state in
             syncExpansion(for: state)
-            if case .idle = state { showLines = false }
+            if case .idle = state { viewModel.expansion.showsRecognisedLines = false }
         }
     }
 
@@ -319,15 +316,15 @@ struct TranslationResultView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Button {
-                    showLines.toggle()
+                    viewModel.expansion.showsRecognisedLines.toggle()
                 } label: {
-                    Label(L.pick("Recognised text", "识别出的原文"), systemImage: showLines ? "chevron.down" : "chevron.right")
+                    Label(L.pick("Recognised text", "识别出的原文"), systemImage: viewModel.expansion.showsRecognisedLines ? "chevron.down" : "chevron.right")
                 }.buttonStyle(.plain)
                 Spacer()
                 Button(L.pick("Edit text", "修改识别结果")) { viewModel.editSource(lines) }.buttonStyle(.borderless)
                 CopyButton(text: lines, tooltip: L.pick("Copy recognised text", "复制识别结果"))
             }.font(.caption)
-            if showLines {
+            if viewModel.expansion.showsRecognisedLines {
                 Text(lines).font(.system(size: 12)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -359,7 +356,7 @@ struct TranslationResultView: View {
                         segment: ai,
                         descriptionExpanded: expanded,
                         toggleExpand: {
-                            withAnimation(TooltipMotion.glide) { descriptionExpanded.toggle() }
+                            withAnimation(TooltipMotion.glide) { viewModel.expansion.showsDescription.toggle() }
                         },
                         phoneticEnabled: viewModel.configuration.phoneticEnabled,
                         smartExplanationEnabled: viewModel.configuration.smartExplanationEnabled,
@@ -504,13 +501,13 @@ struct TranslationResultView: View {
     private func syncExpansion(for state: TranslationState) {
         let source = state.sourceText
         guard !source.isEmpty else {
-            lastSeenSourceForExpansion = ""
+            viewModel.expansion.source = ""
             return
         }
 
-        if source != lastSeenSourceForExpansion {
-            lastSeenSourceForExpansion = source
-            descriptionExpanded = viewModel.configuration.smartExplanationExpandedByDefault
+        if source != viewModel.expansion.source {
+            viewModel.expansion.source = source
+            viewModel.expansion.showsDescription = viewModel.configuration.smartExplanationExpandedByDefault
         }
 
         if case .text(let segments) = state,
@@ -519,8 +516,8 @@ struct TranslationResultView: View {
            output.untranslatable,
            viewModel.configuration.smartExplanationEnabled,
            output.hasDescription,
-           !descriptionExpanded {
-            descriptionExpanded = true
+           !viewModel.expansion.showsDescription {
+            viewModel.expansion.showsDescription = true
         }
     }
 }

@@ -175,3 +175,9 @@ struct DisplayError: Equatable {
         }
     }
 }
+
+struct ResultExpansion: Equatable {
+    var source = ""
+    var showsDescription = false
+    var showsRecognisedLines = false
+}

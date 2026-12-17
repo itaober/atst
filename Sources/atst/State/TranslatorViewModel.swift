@@ -14,6 +14,9 @@ final class TranslatorViewModel: ObservableObject {
     @Published private(set) var state: TranslationState = .idle
     @Published private(set) var configuration: AppConfiguration
     @Published var inputText = ""
+    /// What the result page has opened, carried into a pinned window so it
+    /// shows the same page.
+    @Published var expansion = ResultExpansion()
 
     private let settingsStore: SettingsStore
     private let selectedTextProvider = SelectedTextProvider()
@@ -86,6 +89,7 @@ final class TranslatorViewModel: ObservableObject {
             makeProvider: makeProvider, translateImage: translateImage
         )
         pinned.failures = failures
+        pinned.expansion = expansion
         pinned.track(run)
         return pinned
     }

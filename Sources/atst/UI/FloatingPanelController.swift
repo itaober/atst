@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -76,7 +75,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     func show(anchor: FloatingPanelAnchor = .mouse) {
         tooltipLayout.isAnimated = false
         let mouse = NSEvent.mouseLocation
-        let visible = PopoverPlacement.visibleFrame(around: mouse)
+        let visible = PopoverPlacement.visibleFrame(around: PopoverPlacement.screenPoint(for: anchor, mouse: mouse))
         let rect = PopoverPlacement.anchorRect(for: anchor, mouse: mouse, visible: visible)
         let side = PopoverPlacement.side(anchor: rect, visible: visible)
         tooltipLayout.maxContentHeight = side.maxContentHeight
@@ -154,7 +153,7 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
     /// The popover window is created by AppKit, so these settings can only be
     /// applied once it exists. Clicks must not take the keyboard from the
     /// user's app, hover hints must work while atst is in the background, and
-    /// the popover has to appear over fullscreen apps like the panel it replaced.
+    /// the popover has to appear over fullscreen apps.
     private func configurePopoverWindow() {
         guard let window = popoverWindow else { return }
         window.allowsToolTipsWhenApplicationIsInactive = true
@@ -214,8 +213,8 @@ final class FloatingPanelController: NSObject, NSPopoverDelegate {
         return pinned.window
     }
 
-    /// The pin button pins in place: the window appears under the popover
-    /// with the same page, and the popover fades out on top of it.
+    /// The window is shown before the popover closes, so the popover fades
+    /// out over it instead of leaving a gap.
     private func pin() {
         guard popover.isShown, let frame = popoverContentFrame, let pinned = makePinnedWindow() else { return }
         pinned.place(at: frame)
@@ -334,6 +333,16 @@ enum PopoverPlacement {
     /// one line of text tall and the popover opens below that line.
     static let lineHeight: CGFloat = 18
 
+    /// The selection can sit on another screen than the pointer, for example
+    /// when it was made with the keyboard.
+    static func screenPoint(for anchor: FloatingPanelAnchor, mouse: NSPoint) -> NSPoint {
+        switch anchor {
+        case .mouse: return mouse
+        case .point(let point): return point
+        case .rect(let rect): return NSPoint(x: rect.midX, y: rect.midY)
+        }
+    }
+
     static func visibleFrame(around point: NSPoint) -> NSRect {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -412,7 +421,6 @@ private final class PinnedPanel: NSPanel {
         allowsToolTipsWhenApplicationIsInactive = true
         level = .floating
         isReleasedWhenClosed = false
-        isMovableByWindowBackground = true
     }
 
     override var canBecomeKey: Bool { allowsKeyStatus }
