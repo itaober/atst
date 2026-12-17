@@ -290,8 +290,8 @@ struct HeaderIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 20, height: 20)
+                .font(.system(size: 12))
+                .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(HeaderControlStyle())

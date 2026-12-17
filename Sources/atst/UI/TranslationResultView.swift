@@ -18,40 +18,37 @@ struct TranslationResultView: View {
     @State private var showLines = false
     @FocusState private var inputFocused: Bool
 
-    private let cornerRadius: CGFloat = 10
-
-    private enum ContentInset {
-        static let horizontal: CGFloat = 11
-        static let top: CGFloat = 8
-        static let bottom: CGFloat = 7
+    private enum Metric {
+        static let inset: CGFloat = 16
+        static let spacing: CGFloat = 12
+        /// Divider plus the bar's 22pt controls, which bleed 4pt into the spacing.
+        static let barHeight: CGFloat = spacing * 2 + 1 + 14
     }
 
-    private let dragHandleBottomBleed: CGFloat = 8
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            header
-            SmoothHeight(isAnimated: layout.isAnimated, page: page, transition: pageTransition) {
+        SmoothHeight(isAnimated: layout.isAnimated, page: page, transition: pageTransition) {
+            VStack(alignment: .leading, spacing: Metric.spacing) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 10) {
                         content(descriptionExpanded: descriptionExpanded)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: max(75, layout.maxContentHeight - 48))
-                .frame(width: preferredTooltipWidth - ContentInset.horizontal * 2)
+                .frame(maxHeight: max(75, layout.maxContentHeight - Metric.inset * 2 - (showsActionBar ? Metric.barHeight : 0)))
                 .fixedSize(horizontal: false, vertical: true)
+                if showsActionBar {
+                    Divider()
+                    actionBar
+                        .padding(.vertical, -4)
+                }
             }
+            .frame(width: preferredTooltipWidth - Metric.inset * 2)
         }
         .animation(glide, value: page)
-        .padding(.horizontal, ContentInset.horizontal)
-        .padding(.top, ContentInset.top)
-        .padding(.bottom, ContentInset.bottom)
+        .padding(Metric.inset)
         .modifier(GlidingFrame(width: preferredTooltipWidth))
         .animation(glide, value: preferredTooltipWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(AdaptiveGlassSurface(cornerRadius: cornerRadius))
-        .padding(5)
         .readSize(onContentSizeChange)
         .onReceive(viewModel.$state) { state in
             syncExpansion(for: state)
@@ -78,78 +75,50 @@ struct TranslationResultView: View {
         return TooltipSizing.preferredWidth(forSource: viewModel.state.sourceText)
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            if let backTitle {
-                HeaderIconButton(icon: "chevron.left", title: backTitle, action: onBack)
-                    .padding(.leading, -5)
-            }
+    private var showsActionBar: Bool {
+        switch viewModel.state {
+        case .text: return true
+        case .screenshotStreaming, .screenshotSuccess: return canPin
+        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .failure: return false
+        }
+    }
+
+    /// Languages and actions sit under the result, the way system popovers
+    /// open on their content and keep secondary controls at the bottom.
+    private var actionBar: some View {
+        HStack(spacing: 0) {
             if case .text(let segments) = viewModel.state {
                 languageMenus(segments)
-            } else {
-                headerLabel(headerTitle)
             }
-            if let dot = statusDot {
-                Circle()
-                    .fill(dot.color)
-                    .frame(width: 6, height: 6)
-                    .frame(width: 12, height: 20)
-                    .contentShape(Rectangle())
-                    .panelHelp(dot.tooltipText)
-                    .accessibilityLabel(Text(dot.tooltipText))
-                    .padding(.leading, -4)
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 2) {
-                if case .text(let segments) = viewModel.state {
-                    if viewModel.backDestination != .input {
-                        HeaderIconButton(icon: "pencil", title: L.pick("Edit source text", "修改原文")) {
-                            viewModel.editSource(segments.source)
-                        }
-                    }
-                    if GlossaryEntry.canSave(segments.source), segments.hasAnyTerminalSuccess {
-                        HeaderIconButton(
-                            icon: "book.closed", title: L.pick("Always translate this term my way", "加入术语表，固定它的译法"),
-                            action: viewModel.editGlossary
-                        )
-                    }
+            Spacer(minLength: 8)
+            if case .text(let segments) = viewModel.state {
+                HeaderIconButton(icon: "pencil", title: L.pick("Edit source text", "修改原文")) {
+                    if viewModel.backDestination == .input { onBack() } else { viewModel.editSource(segments.source) }
                 }
-                if anyFromCache {
+                if GlossaryEntry.canSave(segments.source), segments.hasAnyTerminalSuccess {
                     HeaderIconButton(
-                        icon: "arrow.clockwise", title: L.pick("Saved result. Translate again", "这是缓存的译文，点击重新翻译")
-                    ) {
-                        viewModel.refresh()
-                    }
+                        icon: "book.closed", title: L.pick("Always translate this term my way", "加入术语表，固定它的译法"),
+                        action: viewModel.editGlossary
+                    )
                 }
-                if canPin {
-                    HeaderIconButton(icon: "pin", title: L.pick("Keep on screen", "固定在屏幕上"), action: onPin)
-                }
-                HeaderIconButton(icon: "xmark", title: L.pick("Close (Esc)", "关闭（Esc）"), action: onClose)
             }
-            .padding(.trailing, -1)
+            if anyFromCache {
+                HeaderIconButton(
+                    icon: "arrow.clockwise", title: L.pick("Saved result. Translate again", "这是缓存的译文，点击重新翻译")
+                ) {
+                    viewModel.refresh()
+                }
+            }
+            if canPin {
+                HeaderIconButton(icon: "pin", title: L.pick("Keep on screen", "固定在屏幕上"), action: onPin)
+            }
         }
-        .background(
-            WindowDragHandle()
-                .padding(.top, -ContentInset.top)
-                .padding(.bottom, -dragHandleBottomBleed)
-                .padding(.horizontal, -ContentInset.horizontal)
-        )
+        .padding(.trailing, -5)
     }
 
-    private var backTitle: String? {
-        switch viewModel.backDestination {
-        case .settings: return L.pick("Back to settings", "返回设置")
-        case .result: return L.pick("Back to the translation", "返回译文")
-        case .input: return L.pick("Back to editing", "返回修改原文")
-        case nil: return nil
-        }
-    }
-
-    private func headerLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 11, weight: .medium, design: .rounded))
+    private func subtitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -172,7 +141,7 @@ struct TranslationResultView: View {
                 }
             }
             Image(systemName: "arrow.right")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
             languageMenu(
@@ -198,35 +167,22 @@ struct TranslationResultView: View {
             items()
                 .pickerStyle(.inline)
         } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .lineLimit(1)
-                .padding(.horizontal, 5)
-                .frame(height: 20)
-                .contentShape(Rectangle())
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .padding(.horizontal, 5)
+            .frame(height: 22)
+            .contentShape(Rectangle())
         }
         .menuStyle(.button)
         .buttonStyle(HeaderControlStyle())
         .menuIndicator(.hidden)
+        .fixedSize()
         .panelHelp(help)
-    }
-
-    private var headerTitle: String {
-        switch viewModel.state {
-        case .screenshotLoading(_, let model, _),
-             .screenshotStreaming(_, _, let model, _),
-             .screenshotSuccess(_, _, let model):
-            return model.isEmpty ? Branding.appName : model
-        case .input:
-            return viewModel.backDestination == .result
-                ? L.pick("Edit source text", "修改原文") : L.pick("Type to translate", "输入翻译")
-        case .glossary(let term):
-            return viewModel.configuration.glossary.contains { $0.id == term.id }
-                ? L.pick("Edit glossary term", "修改术语译法") : L.pick("Add to glossary", "加入术语表")
-        case .imageConfirmation: return L.pick("Screenshot", "截图翻译")
-        case .idle, .text, .failure:
-            return Branding.appName
-        }
     }
 
     private var canPin: Bool {
@@ -252,78 +208,6 @@ struct TranslationResultView: View {
         return false
     }
 
-    private enum StatusDot {
-        case success
-        case untranslatable
-        case partial
-        case failure
-
-        var color: Color {
-            switch self {
-            case .success: return .green
-            case .partial: return .orange
-            case .untranslatable: return .gray
-            case .failure: return .red
-            }
-        }
-
-        var tooltipText: String {
-            switch self {
-            case .success:
-                return L.pick("Translated", "翻译完成")
-            case .partial:
-                return L.pick("Some services failed", "部分翻译服务没有返回结果")
-            case .untranslatable:
-                return L.pick(
-                    "Nothing to translate. It may be a name or already in the target language",
-                    "没有对应译文，可能是专有名词，或原文已是目标语言"
-                )
-            case .failure:
-                return L.pick("Translation failed", "翻译失败")
-            }
-        }
-    }
-
-    private var statusDot: StatusDot? {
-        switch viewModel.state {
-        case .text(let segments):
-            return statusDot(for: segments)
-        case .screenshotSuccess(let output, _, _):
-            return output.untranslatable ? .untranslatable : .success
-        case .failure:
-            return .failure
-        case .idle, .input, .glossary, .imageConfirmation, .screenshotLoading, .screenshotStreaming:
-            return nil
-        }
-    }
-
-    private func statusDot(for segments: TextSegments) -> StatusDot? {
-        if segments.bothDisabled { return nil }
-        var successes = 0
-        var failures = 0
-        var untranslatables = 0
-        var pending = 0
-        for segment in segments.allSegments {
-            switch segment.state {
-            case .success(let output, _, _, _):
-                if output.untranslatable {
-                    untranslatables += 1
-                } else {
-                    successes += 1
-                }
-            case .failure:
-                failures += 1
-            case .loading, .streaming:
-                pending += 1
-            }
-        }
-        if pending > 0 { return nil }
-        if failures > 0, successes == 0, untranslatables == 0 { return .failure }
-        if successes == 0, untranslatables > 0, failures == 0 { return .untranslatable }
-        if failures > 0 { return .partial }
-        return .success
-    }
-
     @ViewBuilder
     private func content(descriptionExpanded expanded: Bool) -> some View {
         switch viewModel.state {
@@ -335,12 +219,15 @@ struct TranslationResultView: View {
         case .input:
             inputBox
         case .glossary(let term):
-            GlossaryForm(term: term, saved: viewModel.configuration.glossary, save: viewModel.saveGlossary)
+            subtitle(viewModel.configuration.glossary.contains { $0.id == term.id }
+                     ? L.pick("Edit glossary term", "修改术语译法") : L.pick("Add to glossary", "加入术语表"))
+            GlossaryForm(term: term, saved: viewModel.configuration.glossary, save: viewModel.saveGlossary, cancel: onBack)
         case .imageConfirmation(let consent):
             imageConfirmation(consent)
         case .text(let segments):
             textContent(segments, descriptionExpanded: expanded)
-        case .screenshotLoading(let message, _, _):
+        case .screenshotLoading(let message, let model, _):
+            subtitle(model.isEmpty ? Branding.appName : model)
             HStack(spacing: 9) {
                 ProgressView().controlSize(.small)
                 Text(message)
@@ -348,9 +235,8 @@ struct TranslationResultView: View {
                     .foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        case .screenshotStreaming(_, let output, _, _):
-            TranslationItems(output: output)
-        case .screenshotSuccess(let output, _, _):
+        case .screenshotStreaming(_, let output, let model, _), .screenshotSuccess(let output, _, let model):
+            subtitle(model.isEmpty ? Branding.appName : model)
             TranslationItems(output: output)
         case .failure(let error):
             failureBlock(error)
@@ -433,7 +319,7 @@ struct TranslationResultView: View {
         if segments.bothDisabled {
             emptyState
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 if !segments.api.isEmpty {
                     APISegmentsBlock(
                         segments: segments.api, onRetry: viewModel.retry, onDisable: viewModel.disableAPIProvider,
@@ -444,7 +330,7 @@ struct TranslationResultView: View {
                     )
                 }
                 if !segments.api.isEmpty && segments.ai != nil {
-                    Divider().padding(.vertical, 1)
+                    Divider()
                 }
                 if let ai = segments.ai {
                     AISegmentBlock(
@@ -533,17 +419,18 @@ struct TranslationResultView: View {
                     submitInput()
                     return .handled
                 }
-            HStack {
-                if inputTooLong {
-                    Text(L.pick("Too long. Shorten the text to translate.", "原文太长，请缩短后翻译。"))
-                        .font(.caption).foregroundStyle(.orange)
-                } else {
-                    Text(L.pick("Return: translate · Shift+Return: new line", "回车翻译 · Shift+回车换行"))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                }
+            HStack(spacing: 8) {
+                Text(inputTooLong
+                     ? L.pick("Too long. Shorten the text to translate.", "原文太长，请缩短后翻译。")
+                     : L.pick("Shift+Return: new line", "Shift+回车换行"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(inputTooLong ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                 Spacer()
+                Button(L.pick("Cancel", "取消"), action: viewModel.backDestination == nil ? onClose : onBack)
+                // Return is handled by the editor, which leaves it alone while
+                // an input method is composing, so the button only looks default.
                 Button(L.pick("Translate", "翻译")) { submitInput() }
-                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
                     .disabled(inputTooLong || viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -619,15 +506,17 @@ struct TranslationResultView: View {
 private struct GlossaryForm: View {
     let saved: [GlossaryEntry]
     let save: (GlossaryEntry) throws -> Void
+    let cancel: () -> Void
 
     @State private var source: String
     @State private var translation: String
     @State private var target: String
     @State private var failure: String?
 
-    init(term: GlossaryEntry, saved: [GlossaryEntry], save: @escaping (GlossaryEntry) throws -> Void) {
+    init(term: GlossaryEntry, saved: [GlossaryEntry], save: @escaping (GlossaryEntry) throws -> Void, cancel: @escaping () -> Void) {
         self.saved = saved
         self.save = save
+        self.cancel = cancel
         _source = State(initialValue: term.source)
         _translation = State(initialValue: term.translation)
         _target = State(initialValue: term.targetLanguage)
@@ -637,7 +526,7 @@ private struct GlossaryForm: View {
         VStack(alignment: .leading, spacing: 8) {
             GlossaryTermEditor(
                 source: $source, translation: $translation, target: $target,
-                saved: saved, focusesTranslation: true
+                saved: saved, focusesTranslation: true, onCancel: cancel
             ) { term, _ in
                 do {
                     try save(term)
@@ -670,7 +559,7 @@ struct AISegmentBlock: View {
     private let speaker = TooltipSpeaker()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             header
             content
             footer
@@ -686,7 +575,7 @@ struct AISegmentBlock: View {
     private var header: some View {
         HStack(spacing: 6) {
             Text(segment.modelHint ?? segment.displayName)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -720,14 +609,13 @@ struct AISegmentBlock: View {
                     speaker.speak(sourceText, language: sourceLanguage)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "speaker.wave.2")
+                            .font(.system(size: 11))
                         Text(phonetic)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: 12))
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
                 }
                 .buttonStyle(.borderless)
                 .panelHelp(L.pick("Play / \(phonetic)", "朗读 / \(phonetic)"))
@@ -738,7 +626,7 @@ struct AISegmentBlock: View {
             if smartExplanationEnabled, segment.state.output.hasDescription {
                 Button(action: toggleExpand) {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10))
                         .frame(width: 18, height: 14)
                         .contentShape(Rectangle())
                         .rotationEffect(.degrees(descriptionExpanded ? 180 : 0))

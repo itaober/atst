@@ -11,8 +11,8 @@ final class SelectedTextProvider {
         guard !IsSecureEventInputEnabled(), let app = NSWorkspace.shared.frontmostApplication else {
             throw AppError.noSelectedText
         }
-        if let text = try readSelectedTextViaAccessibility() {
-            return SelectedText(text: text, anchorRect: nil)
+        if let selection = try readSelectedTextViaAccessibility() {
+            return selection
         }
 
         var interrupted = false
@@ -33,7 +33,7 @@ final class SelectedTextProvider {
         return SelectedText(text: text, anchorRect: nil)
     }
 
-    private func readSelectedTextViaAccessibility() throws -> String? {
+    private func readSelectedTextViaAccessibility() throws -> SelectedText? {
         var focused: CFTypeRef?
         let system = AXUIElementCreateSystemWide()
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
@@ -45,8 +45,8 @@ final class SelectedTextProvider {
             throw AppError.noSelectedText
         }
         if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success,
-           let text = normalized(value as? String) {
-            return text
+           let raw = value as? String, let text = normalized(raw) {
+            return SelectedText(text: text, anchorRect: selectionBounds(in: element, text: raw))
         }
 
         // Some editors copy the entire current line when the selection is empty.
@@ -64,8 +64,44 @@ final class SelectedTextProvider {
         }
         guard range.location >= 0, range.length > 0 else { return nil }
         var string: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, value, &string) == .success else { return nil }
-        return normalized(string as? String)
+        guard AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString, value, &string) == .success,
+              let raw = string as? String, let text = normalized(raw) else { return nil }
+        return SelectedText(text: text, anchorRect: selectionBounds(in: element, text: raw, range: range))
+    }
+
+    /// Where the selection is on screen, so the popover can point at it.
+    /// Many apps, Chromium and Electron ones among them, don't report it.
+    private func selectionBounds(in element: AXUIElement, text: String, range known: CFRange? = nil) -> NSRect? {
+        guard let range = known ?? selectedRange(of: element) else { return nil }
+        let trimmed = String(text.reversed().drop(while: \.isWhitespace).reversed())
+        let length = range.length - (text.utf16.count - trimmed.utf16.count)
+        guard range.location >= 0, length > 0 else { return nil }
+        return SelectionAnchor.rect(
+            whole: bounds(of: CFRange(location: range.location, length: length), in: element),
+            last: bounds(of: CFRange(location: range.location + length - 1, length: 1), in: element),
+            mainScreenHeight: NSScreen.screens.first?.frame.maxY ?? 0,
+            screens: NSScreen.screens.map(\.frame)
+        )
+    }
+
+    private func selectedRange(of element: AXUIElement) -> CFRange? {
+        var value: CFTypeRef?
+        var range = CFRange()
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID(),
+              AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
+        return range
+    }
+
+    private func bounds(of range: CFRange, in element: AXUIElement) -> CGRect? {
+        var range = range
+        var result: CFTypeRef?
+        var rect = CGRect.zero
+        guard let parameter = AXValueCreate(.cfRange, &range),
+              AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &result) == .success,
+              let result, CFGetTypeID(result) == AXValueGetTypeID(),
+              AXValueGetValue(result as! AXValue, .cgRect, &rect) else { return nil }
+        return rect
     }
 
     func copySelection(
@@ -159,4 +195,26 @@ final class SelectedTextProvider {
 struct SelectedText {
     var text: String
     var anchorRect: NSRect?
+}
+
+enum SelectionAnchor {
+    /// Accessibility measures from the top-left of the main screen; AppKit
+    /// from its bottom-left. A one-line selection is pointed at in the middle.
+    /// Across lines the popover would sit below the whole block, so it points
+    /// at the end of the selection, where a drag usually stops.
+    static func rect(whole: CGRect?, last: CGRect?, mainScreenHeight: CGFloat, screens: [CGRect]) -> NSRect? {
+        func usable(_ rect: CGRect?) -> CGRect? {
+            guard let rect, rect.height > 0, rect.height < 2000, rect.width >= 0, rect.width < 10000 else { return nil }
+            return rect
+        }
+        let chosen: CGRect
+        switch (usable(whole), usable(last)) {
+        case let (whole?, last?): chosen = whole.height > last.height * 1.5 ? last : whole
+        case let (whole?, nil): chosen = whole
+        case let (nil, last?): chosen = last
+        case (nil, nil): return nil
+        }
+        let rect = NSRect(x: chosen.minX, y: mainScreenHeight - chosen.maxY, width: max(chosen.width, 1), height: chosen.height)
+        return screens.contains { $0.intersects(rect) } ? rect : nil
+    }
 }

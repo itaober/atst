@@ -4,27 +4,25 @@ import QuartzCore
 import SwiftUI
 
 @MainActor
-final class FloatingPanelController {
+final class FloatingPanelController: NSObject, NSPopoverDelegate {
     private let viewModel: TranslatorViewModel
     private let onRetake: () -> Void
     private let onDismiss: () -> Void
     private let onOpenSettings: () -> Void
     private let onSubmitInput: (String) -> Void
 
-    /// Drives the tooltip's max-height constraint so the panel can never
-    /// overflow the active screen, and a drag to a position with more
-    /// room automatically dismisses the scroll bar.
     private let tooltipLayout = TooltipLayout()
 
     private lazy var hostingController: NSHostingController<TranslationResultView> = makeHostingController()
-    private lazy var panel: TooltipPanel = makePanel()
+    private lazy var popover: NSPopover = makePopover()
+    private lazy var anchorWindow: AnchorWindow = AnchorWindow()
     private var configObserver: AnyCancellable?
     private var stateObserver: AnyCancellable?
     private var spaceChangeObserver: NSObjectProtocol?
     private var outsideClickGlobalMonitor: Any?
     private var outsideClickLocalMonitor: Any?
-    private var panelMoveObserver: NSObjectProtocol?
     private var lastAppliedContentSize: NSSize?
+    private var expectedCloses = 0
 
     private var noteControllers: [PinnedNoteController] = []
 
@@ -44,6 +42,7 @@ final class FloatingPanelController {
         self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
         self.onSubmitInput = onSubmitInput
+        super.init()
         spaceChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil,
@@ -66,17 +65,10 @@ final class FloatingPanelController {
                     note.setFollowsAcrossSpaces(enabled)
                 }
             }
-        // Key status is only wanted while a form is up; hand it back the
-        // moment the state moves on so the result renders as a normal tooltip.
         stateObserver = viewModel.$state
             .sink { [weak self] state in
                 guard let self else { return }
-                if state.takesTyping {
-                    self.panel.allowsKeyStatus = true
-                    if self.panel.isVisible { self.panel.makeKeyAndOrderFront(nil) }
-                } else {
-                    self.relinquishKeyStatus()
-                }
+                if state.takesTyping { self.takeKeyStatus() } else { self.relinquishKeyStatus() }
             }
     }
 
@@ -86,73 +78,56 @@ final class FloatingPanelController {
         }
     }
 
-    func show(anchor: FloatingPanelAnchor = .mouse, activate: Bool = true) {
-        // Placement needs the final size, so the panel jumps to it first and
-        // only glides between sizes once it is on screen.
+    private var popoverWindow: NSWindow? { hostingController.view.window }
+
+    func show(anchor: FloatingPanelAnchor = .mouse) {
         tooltipLayout.isAnimated = false
+        let mouse = NSEvent.mouseLocation
+        let visible = PopoverPlacement.visibleFrame(around: mouse)
+        let rect = PopoverPlacement.anchorRect(for: anchor, mouse: mouse, visible: visible)
+        tooltipLayout.maxContentHeight = PopoverPlacement.maxContentHeight(anchor: rect, visible: visible)
         ensureSized()
 
-        let topLeft = topLeftPoint(for: anchor, size: panel.frame.size)
-
-        if !panel.isVisible {
-            panel.alphaValue = 0
+        if popover.isShown {
+            expectedCloses += 1
+            popover.animates = false
+            popover.close()
         }
-        panel.setFrameTopLeftPoint(topLeft)
-        // First cap of the session — happens before the alpha-in animation
-        // so the very first render is already bounded.
-        updateMaxContentHeight()
-
-        if activate {
-            panel.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-        } else {
-            panel.orderFrontRegardless()
-        }
-
-        if panel.alphaValue < 1 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
-        }
-
+        anchorWindow.setFrame(rect, display: false)
+        anchorWindow.orderFrontRegardless()
+        popover.animates = true
+        popover.show(relativeTo: anchorWindow.anchorView.bounds, of: anchorWindow.anchorView, preferredEdge: .minY)
+        configurePopoverWindow()
         startDismissalMonitors()
-        startPanelMoveObserver()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel.isVisible else { return }
-            self.tooltipLayout.isAnimated = true
-        }
     }
 
     func close() {
         stopDismissalMonitors()
-        stopPanelMoveObserver()
         tooltipLayout.isAnimated = false
-        panel.allowsKeyStatus = false
-        panel.orderOut(nil)
+        if popover.isShown {
+            expectedCloses += 1
+            popover.animates = true
+            popover.close()
+        } else {
+            anchorWindow.orderOut(nil)
+        }
         viewModel.cancelTranslation()
         onDismiss()
     }
 
-    /// Esc handler fed by the global hotkey tap. After ⌥D the panel is
-    /// shown without becoming key, so a local key monitor would never see Esc.
+    /// Esc handler fed by the global hotkey tap. The popover is shown without
+    /// becoming key, so a local key monitor would never see Esc.
     @discardableResult
     func closeIfVisible() -> Bool {
-        guard panel.isVisible else { return false }
+        guard popover.isShown else { return false }
         close()
         return true
     }
 
-    /// Manual-entry mode. The panel becomes key so the editor takes
-    /// keystrokes, but the app is not activated — a nonactivating panel
-    /// receives keys while the user's app stays frontmost, and skipping
-    /// activation avoids the focus-switch flash.
     func showInput(anchor: FloatingPanelAnchor, text: String = "", fromSettings: Bool = false) {
         viewModel.showInput(text: text, fromSettings: fromSettings)
-        panel.allowsKeyStatus = true
-        show(anchor: anchor, activate: false)
-        panel.makeKeyAndOrderFront(nil)
+        show(anchor: anchor)
+        takeKeyStatus()
     }
 
     private func goBack() {
@@ -161,23 +136,61 @@ final class FloatingPanelController {
         onOpenSettings()
     }
 
-    /// A key window renders Liquid Glass in its clear "active" form, so the
-    /// read-only tooltip must not be key. Re-ordering is the sanctioned way
-    /// for a nonactivating panel to give key status back.
+    /// Only the forms take key status. The popover window is a nonactivating
+    /// panel, so the user's app stays frontmost while the editor types.
+    private func takeKeyStatus() {
+        guard popover.isShown, let window = popoverWindow, !window.isKeyWindow else { return }
+        window.makeKey()
+    }
+
     private func relinquishKeyStatus() {
-        guard panel.allowsKeyStatus else { return }
-        panel.allowsKeyStatus = false
-        if panel.isKeyWindow, panel.isVisible {
-            panel.orderOut(nil)
-            panel.orderFrontRegardless()
+        guard popover.isShown, popoverWindow?.isKeyWindow == true else { return }
+        NSApp.deactivate()
+    }
+
+    /// The popover window is created by AppKit, so these settings can only be
+    /// applied once it exists. Clicks must not take the keyboard from the
+    /// user's app, hover hints must work while atst is in the background, and
+    /// the popover has to appear over fullscreen apps like the panel it replaced.
+    private func configurePopoverWindow() {
+        guard let window = popoverWindow else { return }
+        window.allowsToolTipsWhenApplicationIsInactive = true
+        window.collectionBehavior.insert(.fullScreenAuxiliary)
+        (window as? NSPanel)?.becomesKeyOnlyIfNeeded = true
+    }
+
+    // MARK: - NSPopoverDelegate
+
+    func popoverDidShow(_ notification: Notification) {
+        configurePopoverWindow()
+        // AppKit resizes a popover in one jump. SwiftUI drives every frame of
+        // a size change instead, so the popover follows without animating.
+        popover.animates = false
+        tooltipLayout.isAnimated = true
+        if viewModel.state.takesTyping { takeKeyStatus() }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if !popover.isShown { anchorWindow.orderOut(nil) }
+        if expectedCloses > 0 {
+            expectedCloses -= 1
+            return
         }
+        // AppKit closed it on its own, for example Esc while the editor has the keyboard.
+        stopDismissalMonitors()
+        tooltipLayout.isAnimated = false
+        viewModel.cancelTranslation()
+        onDismiss()
     }
 
     // MARK: - Pin handling
 
     private func detachAsNote() {
-        guard panel.isVisible, let run = viewModel.takePinnedRun() else { return }
-        let originTopLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        guard popover.isShown, let window = popoverWindow, let run = viewModel.takePinnedRun() else { return }
+        let content = hostingController.view
+        let frame = window.convertToScreen(content.convert(content.bounds, to: nil))
+        // The note draws its glass 5pt inside its own frame.
+        let originTopLeft = NSPoint(x: frame.minX - 5, y: frame.maxY + 5)
         let note = PinnedNoteController(run: run, configuration: viewModel.configuration)
         note.onUserClose = { [weak self, weak note] in
             guard let self, let note else { return }
@@ -196,7 +209,7 @@ final class FloatingPanelController {
         }
         outsideClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return event }
-            guard let window = event.window, window !== self.panel, window.parent !== self.panel else { return event }
+            guard let window = event.window, window !== self.popoverWindow, window.parent !== self.popoverWindow else { return event }
             if self.noteControllers.contains(where: { $0.owns(event.window) }) { return event }
             self.close()
             return event
@@ -211,46 +224,16 @@ final class FloatingPanelController {
         outsideClickLocalMonitor = nil
     }
 
-    // MARK: - Panel move observer (drag → recompute max content height)
-
-    private func startPanelMoveObserver() {
-        stopPanelMoveObserver()
-        // `NSWindow.didMoveNotification` fires after AppKit finishes
-        // dragging via `performDrag(with:)`. Recompute the max content
-        // height so the ScrollView in the SwiftUI tree can drop the
-        // scroll bar if the new position gives enough room — or show it
-        // if the user dragged the panel down into less room.
-        panelMoveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: panel,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.updateMaxContentHeight() }
-        }
-    }
-
-    private func stopPanelMoveObserver() {
-        if let panelMoveObserver {
-            NotificationCenter.default.removeObserver(panelMoveObserver)
-            self.panelMoveObserver = nil
-        }
-    }
-
     // MARK: - Sizing
 
     private func ensureSized() {
         hostingController.view.layoutSubtreeIfNeeded()
         let fitting = hostingController.view.fittingSize
         guard fitting.width > 1, fitting.height > 1 else { return }
-        resizePanel(to: fitting)
+        resizePopover(to: fitting)
     }
 
-    private func handleContentSizeChange(_ size: CGSize) {
-        guard size.width > 1, size.height > 1 else { return }
-        resizePanel(to: NSSize(width: size.width, height: size.height))
-    }
-
-    private func resizePanel(to newSize: NSSize) {
+    private func resizePopover(to newSize: NSSize) {
         guard newSize.width > 1, newSize.height > 1 else { return }
         if let last = lastAppliedContentSize,
            abs(last.width - newSize.width) < 0.25,
@@ -258,11 +241,7 @@ final class FloatingPanelController {
             return
         }
         lastAppliedContentSize = newSize
-        panel.setContentSize(newSize)
-        // setContentSize is top-anchored (see TooltipPanel), so the new
-        // bottom edge may have moved — keep the available-height cap
-        // in sync with the new frame.
-        updateMaxContentHeight()
+        popover.contentSize = newSize
     }
 
     private func makeHostingController() -> NSHostingController<TranslationResultView> {
@@ -271,7 +250,7 @@ final class FloatingPanelController {
             layout: tooltipLayout,
             onClose: { [weak self] in self?.close() },
             onContentSizeChange: { [weak self] size in
-                self?.handleContentSizeChange(size)
+                self?.resizePopover(to: NSSize(width: size.width, height: size.height))
             },
             onPin: { [weak self] in self?.detachAsNote() },
             onRetake: { [weak self] in self?.onRetake() },
@@ -286,142 +265,15 @@ final class FloatingPanelController {
         )
         let controller = NSHostingController(rootView: view)
         controller.sizingOptions = []
-        controller.view.wantsLayer = true
-        controller.view.layer?.backgroundColor = NSColor.clear.cgColor
         return controller
     }
 
-    /// Recompute the maximum content height based on the panel's current
-    /// top edge and the active screen's visible frame. Pushed into the
-    /// SwiftUI tree via `tooltipLayout`; the ScrollView inside the view
-    /// re-evaluates and shows/hides the scroll bar as needed.
-    ///
-    /// Called from three places:
-    ///   1. After `show()` positions the panel (initial cap).
-    ///   2. After `resizePanel(...)` adjusts content size (keep cap in sync
-    ///      with new top edge, since `TooltipPanel.setContentSize` is
-    ///      top-anchored).
-    ///   3. On `NSWindow.didMoveNotification` (user dragged the panel).
-    private func updateMaxContentHeight() {
-        let topY = panel.frame.maxY
-        let probe = NSPoint(x: panel.frame.midX, y: topY)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(probe) }) ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        // 8pt safety margin to the bottom of the visible area — same as
-        // smart positioning uses. Floor at 120pt so the tooltip never
-        // becomes uselessly short on tiny screens / edge cases.
-        let available = max(120, topY - visible.minY - 8)
-        if tooltipLayout.maxContentHeight != available {
-            tooltipLayout.maxContentHeight = available
-        }
-    }
-
-    private func makePanel() -> TooltipPanel {
-        let panel = TooltipPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 280, height: 80),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.title = Branding.appName
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
-        // atst stays in the background while the tooltip is up, and AppKit
-        // hides hover hints in background apps by default.
-        panel.allowsToolTipsWhenApplicationIsInactive = true
-        panel.level = .popUpMenu
-        panel.collectionBehavior = [.fullScreenAuxiliary]
-        panel.contentViewController = hostingController
-        panel.contentView?.wantsLayer = true
-        panel.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
-        panel.isReleasedWhenClosed = false
-        // Movable + nonactivating: the user can drag the panel via the
-        // header strip (see `WindowDragHandle`) without stealing app focus
-        // from whatever they were translating from. `isMovableByWindowBackground`
-        // stays off so dragging the translation body doesn't kidnap text
-        // selection.
-        panel.isMovable = true
-        panel.isMovableByWindowBackground = false
-        return panel
-    }
-
-    /// Smart placement: convert the anchor to a rect, then try candidate
-    /// positions (right → below → above → left) and pick the first one
-    /// that fully fits the screen's visible area. Falls back to the
-    /// largest-area-clamped position when none fully fit (e.g. a huge
-    /// tooltip on a small external display).
-    ///
-    /// This replaces the previous "just offset from the anchor point and
-    /// clamp" logic, which often pushed the tooltip away from the source
-    /// when the source was near the screen edge.
-    private func topLeftPoint(for anchor: FloatingPanelAnchor, size: NSSize) -> NSPoint {
-        let anchorRect = self.anchorRect(for: anchor)
-        let probe = NSPoint(x: anchorRect.midX, y: anchorRect.midY)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(probe) }) ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-
-        let candidates = candidatePositions(anchor: anchorRect, size: size)
-        for candidate in candidates where fitsInside(topLeft: candidate, size: size, frame: visible) {
-            return candidate
-        }
-        // Nothing fits cleanly — pick whichever candidate maximises on-screen
-        // area and clamp it to keep at least an edge visible.
-        let best = candidates.max(by: { onScreenArea(topLeft: $0, size: size, frame: visible) < onScreenArea(topLeft: $1, size: size, frame: visible) }) ?? candidates[0]
-        return clamp(topLeft: best, size: size, frame: visible)
-    }
-
-    private func anchorRect(for anchor: FloatingPanelAnchor) -> NSRect {
-        switch anchor {
-        case .mouse:
-            let p = NSEvent.mouseLocation
-            return NSRect(x: p.x, y: p.y, width: 1, height: 1)
-        case .point(let p):
-            return NSRect(x: p.x, y: p.y, width: 1, height: 1)
-        case .rect(let r):
-            return r
-        }
-    }
-
-    private func candidatePositions(anchor: NSRect, size: NSSize) -> [NSPoint] {
-        let gap: CGFloat = 8
-        // Position the panel's top-left such that the panel sits on each side
-        // of the anchor with `gap` spacing. macOS y axis points up, so:
-        //   - top-of-panel = topLeft.y
-        //   - bottom-of-panel = topLeft.y - size.height
-        return [
-            // Right of anchor, aligned to anchor's top edge
-            NSPoint(x: anchor.maxX + gap, y: anchor.maxY),
-            // Below anchor, aligned to anchor's left edge
-            NSPoint(x: anchor.minX,       y: anchor.minY - gap),
-            // Above anchor, aligned to anchor's left edge
-            NSPoint(x: anchor.minX,       y: anchor.maxY + size.height + gap),
-            // Left of anchor, aligned to anchor's top edge
-            NSPoint(x: anchor.minX - size.width - gap, y: anchor.maxY)
-        ]
-    }
-
-    private func fitsInside(topLeft: NSPoint, size: NSSize, frame: NSRect) -> Bool {
-        let panelRect = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
-        return frame.contains(panelRect)
-    }
-
-    private func onScreenArea(topLeft: NSPoint, size: NSSize, frame: NSRect) -> CGFloat {
-        let panelRect = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
-        let overlap = frame.intersection(panelRect)
-        return overlap.isEmpty ? 0 : overlap.width * overlap.height
-    }
-
-    private func clamp(topLeft: NSPoint, size: NSSize, frame: NSRect) -> NSPoint {
-        let minX = frame.minX + 8
-        let maxX = frame.maxX - size.width - 8
-        let minTop = frame.minY + size.height + 8
-        let maxTop = frame.maxY - 8
-        let x = min(max(topLeft.x, minX), max(minX, maxX))
-        let y = min(max(topLeft.y, minTop), max(minTop, maxTop))
-        return NSPoint(x: x, y: y)
+    private func makePopover() -> NSPopover {
+        let popover = NSPopover()
+        popover.contentViewController = hostingController
+        popover.behavior = .applicationDefined
+        popover.delegate = self
+        return popover
     }
 }
 
@@ -431,23 +283,75 @@ enum FloatingPanelAnchor {
     case rect(NSRect)
 }
 
-/// The expand / collapse animation is owned entirely by SwiftUI. AppKit just
-/// follows instantly with a top-left anchor — no AppKit animation clock to
-/// fight against. Result: one driver, smooth drawer feel.
-private final class TooltipPanel: NSPanel {
-    /// Key status is granted only while the manual-input editor needs to
-    /// type. Everywhere else the panel stays non-key: a key window renders
-    /// Liquid Glass in its clear "active" form, and clicking the header to
-    /// drag would otherwise flip the tooltip into that look.
-    var allowsKeyStatus = false
-    override var canBecomeKey: Bool { allowsKeyStatus }
+/// Where the popover's arrow points and how tall its content may grow.
+enum PopoverPlacement {
+    /// The pointer usually rests on the line it selected, so a point becomes
+    /// one line of text tall and the popover opens below that line.
+    static let lineHeight: CGFloat = 18
+
+    static func visibleFrame(around point: NSPoint) -> NSRect {
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
+        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    static func anchorRect(for anchor: FloatingPanelAnchor, mouse: NSPoint, visible: NSRect) -> NSRect {
+        switch anchor {
+        case .mouse:
+            return line(at: mouse)
+        case .point(let point):
+            return line(at: point)
+        case .rect(let rect):
+            // AppKit lays a popover over the middle of an anchor it can't sit
+            // beside, which hides a large screenshot region.
+            if rect.height > visible.height * 0.4 || rect.width > visible.width * 0.8 { return line(at: mouse) }
+            return NSRect(x: rect.minX, y: rect.minY, width: max(rect.width, 1), height: max(rect.height, 1))
+        }
+    }
+
+    /// Room on the roomier side of the anchor, less the arrow and a margin.
+    static func maxContentHeight(anchor: NSRect, visible: NSRect) -> CGFloat {
+        let room = max(anchor.minY - visible.minY, visible.maxY - anchor.maxY)
+        return max(120, room - 28)
+    }
+
+    private static func line(at point: NSPoint) -> NSRect {
+        NSRect(x: point.x, y: point.y - lineHeight / 2, width: 1, height: lineHeight)
+    }
+}
+
+/// An invisible window under the selection. A popover must hang off a view in
+/// a visible window, and this one never takes clicks or the keyboard.
+private final class AnchorWindow: NSPanel {
+    let anchorView = NSView()
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        level = .popUpMenu
+        collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+        isReleasedWhenClosed = false
+        anchorView.autoresizingMask = [.width, .height]
+        contentView = anchorView
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Pinned notes follow their content size top-left anchored, and never take
+/// key status: a key window renders Liquid Glass in its clear "active" form.
+private final class NotePanel: NSPanel {
+    override var canBecomeKey: Bool { false }
 
     override func setContentSize(_ newSize: NSSize) {
         let currentFrame = frame
-        let topLeftY = currentFrame.maxY
         let newFrame = NSRect(
             x: currentFrame.minX,
-            y: topLeftY - newSize.height,
+            y: currentFrame.maxY - newSize.height,
             width: newSize.width,
             height: newSize.height
         )
@@ -482,7 +386,7 @@ private final class PinnedNoteController {
         host.view.layer?.backgroundColor = NSColor.clear.cgColor
         self.hostingController = host
 
-        let panel = TooltipPanel(
+        let panel = NotePanel(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 100),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
