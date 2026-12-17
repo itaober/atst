@@ -46,15 +46,11 @@ struct MenuBarSettingsView: View {
                 .disabled(updateChecker.isUpdating)
         }
         .frame(width: panelWidth)
-        // Match the live tooltip + pinned notes: native Liquid Glass on
-        // macOS 26+ with Swift 6.2+, falling back to the AppKit `.menu`
-        // material on older systems. Border `.none` because the panel's
-        // NSPanel chrome already provides shadow + rounded edges via the
-        // host view layer (StatusBarController.makePanel).
+        // No border: the panel's chrome already provides shadow and rounded
+        // edges via the host view layer (StatusBarController.makePanel).
         .modifier(AdaptiveGlassSurface(
             cornerRadius: 14,
-            fallbackMaterial: .menu,
-            border: .none
+            fallbackMaterial: .menu
         ))
         .onChange(of: settingsStore.configuration) { _, configuration in draft = configuration }
         .onChange(of: settingsStore.requestedPage, initial: true) { _, destination in

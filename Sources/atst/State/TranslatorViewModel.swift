@@ -75,6 +75,21 @@ final class TranslatorViewModel: ObservableObject {
 
     var pinnableRun: TranslationRun? { state.canPin ? activeRun : nil }
 
+    /// A pinned window works on the run by itself: editing, the glossary,
+    /// other languages and retries go through its own view model. The run
+    /// stays here too until `takePinnedRun()`, so a drag that is called off
+    /// leaves this result untouched.
+    func makePinned() -> TranslatorViewModel? {
+        guard let run = pinnableRun else { return nil }
+        let pinned = TranslatorViewModel(
+            settingsStore: settingsStore, cache: cache, stats: stats,
+            makeProvider: makeProvider, translateImage: translateImage
+        )
+        pinned.failures = failures
+        pinned.track(run)
+        return pinned
+    }
+
     func takePinnedRun() -> TranslationRun? {
         guard let run = activeRun else { return nil }
         activeRun = nil

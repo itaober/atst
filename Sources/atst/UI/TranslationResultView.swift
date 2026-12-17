@@ -4,6 +4,9 @@ import SwiftUI
 struct TranslationResultView: View {
     @ObservedObject var viewModel: TranslatorViewModel
     @ObservedObject var layout: TooltipLayout
+    /// A pinned window shows the same page without the arrow; the pin in its
+    /// bar unpins, which closes the window.
+    var isPinned = false
     var onClose: () -> Void
     var onContentSizeChange: (CGSize) -> Void = { _ in }
     var onPin: () -> Void = {}
@@ -18,42 +21,52 @@ struct TranslationResultView: View {
     @State private var showLines = false
     @FocusState private var inputFocused: Bool
 
-    /// Pinning lines the note's rows up with the popover's, so both sides
-    /// share where the first row starts.
-    static let contentInset = Metric.inset
-
     private enum Metric {
         static let inset: CGFloat = 16
         static let spacing: CGFloat = 12
-        /// Divider plus the bar's 22pt controls, which bleed 4pt into the spacing.
-        static let barHeight: CGFloat = spacing * 2 + 1 + 14
+        static let barGap: CGFloat = 5
+        static let controlHeight: CGFloat = 22
+        static let cornerRadius: CGFloat = 10
+
+        /// Height around the scrolling content: both insets, or the top inset
+        /// and the bar, whose controls sit closer to the edge than the content.
+        static func chrome(withBar: Bool) -> CGFloat {
+            withBar ? inset + spacing + 1 + barGap * 2 + controlHeight : inset * 2
+        }
     }
 
     var body: some View {
         SmoothHeight(isAnimated: layout.isAnimated, page: page, transition: pageTransition) {
-            VStack(alignment: .leading, spacing: Metric.spacing) {
+            VStack(alignment: .leading, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         content(descriptionExpanded: descriptionExpanded)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlayScrollers()
                 }
-                .frame(maxHeight: max(75, layout.maxContentHeight - Metric.inset * 2 - (showsActionBar ? Metric.barHeight : 0)))
+                .frame(maxHeight: max(75, layout.maxContentHeight - Metric.chrome(withBar: showsActionBar)))
                 .fixedSize(horizontal: false, vertical: true)
                 if showsActionBar {
                     Divider()
+                        .padding(.top, Metric.spacing)
                     actionBar
-                        .padding(.vertical, -4)
+                        .frame(height: Metric.controlHeight)
+                        .padding(.vertical, Metric.barGap)
                 }
             }
             .frame(width: preferredTooltipWidth - Metric.inset * 2)
             // Inside the clip, so hover backgrounds that reach into the inset stay whole.
-            .padding(Metric.inset)
+            .padding([.horizontal, .top], Metric.inset)
+            .padding(.bottom, showsActionBar ? 0 : Metric.inset)
         }
         .animation(glide, value: page)
         .modifier(GlidingFrame(width: preferredTooltipWidth))
         .animation(glide, value: preferredTooltipWidth)
         .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if isPinned { PinnedSurface(cornerRadius: Metric.cornerRadius) }
+        }
         .readSize(onContentSizeChange)
         .onReceive(viewModel.$state) { state in
             syncExpansion(for: state)
@@ -81,6 +94,7 @@ struct TranslationResultView: View {
     }
 
     private var showsActionBar: Bool {
+        if isPinned { return !viewModel.state.takesTyping }
         switch viewModel.state {
         case .text: return true
         case .screenshotStreaming, .screenshotSuccess: return viewModel.state.canPin
@@ -114,7 +128,9 @@ struct TranslationResultView: View {
                     viewModel.refresh()
                 }
             }
-            if viewModel.state.canPin {
+            if isPinned {
+                HeaderIconButton(icon: "pin.fill", title: L.pick("Unpin and close", "取消固定并关闭"), isOn: true, action: onPin)
+            } else if viewModel.state.canPin {
                 HeaderIconButton(icon: "pin", title: L.pick("Keep on screen", "固定在屏幕上"), action: onPin)
             }
         }
