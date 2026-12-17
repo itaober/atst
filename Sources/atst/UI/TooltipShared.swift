@@ -86,9 +86,6 @@ struct PinnedSurface: View {
     }
 }
 
-/// Scrolls without a scroll bar, which takes a wide strip out of a small
-/// floating window once a mouse is attached. An edge with more content
-/// beyond it fades out instead.
 /// Popover material that fades out from one edge. It takes no clicks or
 /// scrolling.
 private struct EdgeFade: NSViewRepresentable {
@@ -121,6 +118,9 @@ private struct EdgeFade: NSViewRepresentable {
     }
 }
 
+/// Scrolls without a scroll bar, which takes a wide strip out of a small
+/// floating window once a mouse is attached. An edge with more content
+/// beyond it fades out instead.
 struct FadingScrollView<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
