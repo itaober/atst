@@ -89,6 +89,38 @@ struct PinnedSurface: View {
 /// Scrolls without a scroll bar, which takes a wide strip out of a small
 /// floating window once a mouse is attached. An edge with more content
 /// beyond it fades out instead.
+/// Popover material that fades out from one edge. It takes no clicks or
+/// scrolling.
+private struct EdgeFade: NSViewRepresentable {
+    let edge: VerticalEdge
+
+    func makeNSView(context: Context) -> FadeView {
+        let view = FadeView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.isEmphasized = true
+        view.maskImage = Self.mask(opaqueAt: edge)
+        return view
+    }
+
+    func updateNSView(_ view: FadeView, context: Context) {}
+
+    private static func mask(opaqueAt edge: VerticalEdge) -> NSImage {
+        let image = NSImage(size: NSSize(width: 1, height: 32), flipped: false) { rect in
+            let colors: [NSColor] = edge == .top ? [.clear, .black] : [.black, .clear]
+            NSGradient(colors: colors)?.draw(in: rect, angle: 90)
+            return true
+        }
+        image.resizingMode = .stretch
+        return image
+    }
+
+    final class FadeView: NSVisualEffectView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 struct FadingScrollView<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
@@ -105,17 +137,18 @@ struct FadingScrollView<Content: View>: View {
         }
         .scrollIndicators(.never)
         .background(FrameReader(frame: $viewport))
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(moreAbove ? 0 : 1), .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: fade)
-                Rectangle()
-                LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: fade)
-            }
-            .animation(.easeOut(duration: 0.15), value: moreAbove)
-            .animation(.easeOut(duration: 0.15), value: moreBelow)
-        }
+        // Masking the content would flatten it, and text in a popover is
+        // drawn with vibrancy that only blends against the material itself.
+        // So the material is laid over the edges instead.
+        .overlay(alignment: .top) { edge(.top, shows: moreAbove) }
+        .overlay(alignment: .bottom) { edge(.bottom, shows: moreBelow) }
+    }
+
+    private func edge(_ edge: VerticalEdge, shows: Bool) -> some View {
+        EdgeFade(edge: edge)
+            .frame(height: fade)
+            .opacity(shows ? 1 : 0)
+            .animation(.easeOut(duration: 0.15), value: shows)
     }
 
     private var moreAbove: Bool { contentFrame.minY < viewport.minY - 1 }
