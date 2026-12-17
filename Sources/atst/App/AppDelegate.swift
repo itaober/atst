@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var waitingForSelection = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // AppKit's tooltip delay in milliseconds, for atst only. The icon-only
+        // header buttons need their names sooner than the system default.
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 500])
         NSApp.setActivationPolicy(.accessory)
         hotKeyMonitor.onEscape = { [weak self] in
             guard let self else { return false }
